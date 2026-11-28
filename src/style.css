@@ -1,0 +1,684 @@
+/* Gestaltungs-Variablen. Im übrigen CSS keine festen Farben, Schriftgrößen, Ecken und Ebenen. */
+:root {
+  /* Flächen und Text */
+  --c-ink: #1d3a57;
+  --c-ink-muted: #5a7389;
+  --c-surface: rgba(255, 255, 255, 0.92);
+  --c-surface-solid: #ffffff;
+  --c-surface-sunken: #eef4fa;
+  --c-hover: #e6f0fa;
+  --c-hover-strong: #dce9f5;
+  --c-line: #c9d8e6;
+  --c-line-strong: #8fa7bd;
+  --c-primary: #1d5f99;
+  --c-primary-hover: #17507f;
+  --c-accent: #2f7fc1;
+  --c-focus: #2f6fd6;
+  --c-backdrop: rgba(10, 30, 50, 0.4);
+  --c-page: #9cc4e4;
+  --c-page-light: #e8f1f8;
+  --c-track: rgba(29, 58, 87, 0.18);
+
+  /* Dunkle Flächen */
+  --c-dark: rgba(20, 36, 52, 0.9);
+  --c-dark-soft: rgba(20, 36, 52, 0.7);
+  --c-on-dark: #ffffff;
+  --c-on-dark-valid: #8ff0b4;
+  --c-on-dark-invalid: #ff9a8f;
+
+  /* Status */
+  --c-positive: #1f7a3d;
+  --c-negative: #b3261e;
+  --c-caution: #9a6b00;
+  --c-warn-bg: #fff3cd;
+  --c-warn-ink: #6b4e00;
+  --c-bad-bg: #fbd9d6;
+  --c-bad-ink: #8c1d14;
+  --c-danger: #a33;
+
+  /* Spielinhalt */
+  --c-piste-blue: #1d5fbf;
+  --c-piste-red: #c0392b;
+  --c-piste-black: #111111;
+  --c-load-low: #2ecc71;
+  --c-load-mid: #f1c40f;
+  --c-load-high: #e74c3c;
+  --c-load-over: #ff7a1a;
+  --c-load-over-bg: rgba(96, 28, 12, 0.88);
+  --c-load-over-ink: #ffe9d6;
+
+  /* Schrift */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+  --fs-display: 36px;
+
+  /* Abstände (4-px-Raster) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* Größen der Knöpfe */
+  --btn-h: 32px;
+  --btn-h-tool: 40px;
+
+  /* Ecken */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 14px;
+
+  /* Schatten */
+  --shadow-1: 0 2px 10px rgba(20, 50, 80, 0.25);
+  --shadow-2: 0 10px 40px rgba(20, 50, 80, 0.3);
+
+  /* Ebenen */
+  --z-world: 10;
+  --z-hud: 20;
+  --z-panel: 30;
+  --z-cursor: 40;
+  --z-toast: 50;
+  --z-modal: 60;
+  --z-system: 70;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--c-page);
+  font-family: system-ui, sans-serif;
+}
+
+#scene {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* Oberfläche liegt über dem 3D-Bild; nur ihre Kinder fangen Klicks ab. */
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+#ui > * {
+  pointer-events: auto;
+}
+
+/* Oberfläche einer Spielsitzung: selbst durchklickbar, Kinder nicht. */
+#ui > .session-ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.session-ui > * {
+  pointer-events: auto;
+}
+
+/* ===== Bausteine =====
+   Neue Oberfläche wird aus diesen Klassen gebaut. Nur ein Reset für nackte Knöpfe: jeder Knopf bekommt .btn ausdrücklich. */
+
+button {
+  font: inherit;
+}
+
+/* Symbol (src/ui/icons.ts): 16 px, Farbe vom umgebenden Text */
+.icon {
+  display: block;
+  flex: none;
+}
+
+/* Knopf: Standard (weiß, Rahmen --c-ink). Varianten: btn-primary, btn-quiet, btn-danger, btn-ghost; Formen: btn-icon, btn-tool, btn-option. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  min-height: var(--btn-h);
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--c-ink);
+  border-radius: var(--r-md);
+  background: var(--c-surface-solid);
+  color: var(--c-ink);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--c-hover);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
+}
+
+/* Hauptaktion: höchstens einer je Fenster oder Dialog */
+.btn-primary {
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+  color: var(--c-on-dark);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--c-primary-hover);
+}
+
+/* Zweitrangig */
+.btn-quiet {
+  background: var(--c-surface-sunken);
+  border-color: var(--c-line-strong);
+}
+
+.btn-quiet:hover:not(:disabled) {
+  background: var(--c-hover-strong);
+}
+
+/* Löschen, Abreißen */
+.btn-danger {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+
+/* Ohne Rahmen und Fläche (Kopfzeilen, „×“, Einklappen) */
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* Nur Symbol, quadratisch; immer mit title und aria-label */
+.btn-icon {
+  width: var(--btn-h);
+  padding: 0;
+}
+
+/* Werkzeugleiste */
+.btn-tool {
+  min-height: var(--btn-h-tool);
+  padding: 0 var(--sp-3);
+  white-space: nowrap;
+}
+
+/* Auswahl-Option: mehrzeilig, links ausgerichtet (Lifttyp, Pistenbreite, Schwierigkeit) */
+.btn-option {
+  flex-shrink: 0; /* in scrollenden Auswahlfenstern nicht zusammendrücken */
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+}
+
+/* Preis übersteigt das Konto: ausgegraut, aber weiter wählbar; der Preis bleibt lesbar (src/ui/affordable.ts) */
+.btn.is-unaffordable:not(.is-active) {
+  opacity: 0.55;
+  color: var(--c-ink-muted);
+}
+
+/* Gewählt (Werkzeug aktiv, Option gewählt, Tempo) */
+.btn.is-active,
+.btn.is-active:hover:not(:disabled) {
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+  color: var(--c-on-dark);
+}
+
+/* Segmentschalter: zusammenhängende Knöpfe für eine Auswahl aus wenigen */
+.segmented {
+  display: inline-flex;
+}
+
+.segmented > .btn {
+  min-width: var(--btn-h);
+  padding: 0 var(--sp-2);
+  border-radius: 0;
+  white-space: nowrap;
+}
+
+.segmented > .btn + .btn {
+  border-left-width: 0;
+}
+
+.segmented > .btn:first-child {
+  border-radius: var(--r-md) 0 0 var(--r-md);
+}
+
+.segmented > .btn:last-child {
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+
+.segmented-fill {
+  display: flex;
+  width: 100%;
+}
+
+.segmented[hidden] {
+  display: none;
+}
+
+.segmented-fill > .btn {
+  flex: 1;
+}
+
+/* Karte: Fläche über der Welt (HUD, Bau-Menü, Auswahlfenster, Werkzeugleiste, Einführung) */
+.card {
+  box-sizing: border-box;
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-1);
+  color: var(--c-ink);
+}
+
+/* Werteliste: Beschriftung klein und gedämpft über dem Wert */
+.stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stat-label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--c-ink-muted);
+}
+
+.stat-value {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Tabelle: Kopf klein und gedämpft; table-values = Beschriftung links, Wert rechtsbündig in der letzten Spalte */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th {
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) 0;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--c-ink-muted);
+  text-align: left;
+}
+
+.table td {
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-values td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.table-total td {
+  border-top: 1px solid var(--c-line);
+  font-weight: 700;
+}
+
+/* Warnung: Symbol + Text, zwei Stufen */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--c-surface-sunken);
+  color: var(--c-ink);
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+}
+
+.notice-warn {
+  background: var(--c-warn-bg);
+  color: var(--c-warn-ink);
+}
+
+.notice-bad {
+  background: var(--c-bad-bg);
+  color: var(--c-bad-ink);
+}
+
+/* Meldung (Baustein `toast`): oben mittig, 3 s sichtbar, Farbe nach Art (ok, Fehler, Info); fängt keine Klicks.
+   Die Farbklassen stehen mit `.session-ui >` davor, sonst verlöre die Farbe gegen die Regel für das Kind der Sitzung. */
+.toast {
+  position: absolute;
+  z-index: var(--z-toast);
+  top: var(--sp-3);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: min(480px, calc(100vw - 360px));
+  box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--c-dark);
+  color: var(--c-on-dark);
+  font-size: var(--fs-base);
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: var(--shadow-1);
+}
+
+.session-ui > .toast {
+  pointer-events: none;
+}
+
+.session-ui > .toast[hidden] {
+  display: none;
+}
+
+.session-ui > .toast.toast-ok {
+  background: var(--c-positive);
+}
+
+.session-ui > .toast.toast-error {
+  background: var(--c-negative);
+}
+
+/* Tastenkürzel */
+.kbd {
+  padding: 0 var(--sp-1);
+  border: 1px solid currentColor;
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--fs-xs);
+  opacity: 0.7;
+}
+
+/* Hauptmenü */
+.menu {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-hud);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(var(--c-page), var(--c-page-light));
+}
+
+.menu-panel {
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 28px;
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--c-ink);
+}
+
+.menu-panel h1 {
+  margin: 0 0 4px;
+  font-size: var(--fs-display);
+}
+
+.menu-panel .subtitle {
+  margin: 0 0 20px;
+  opacity: 0.75;
+}
+
+.menu-panel .menu-notice {
+  margin: -8px 0 16px;
+  font-size: var(--fs-base);
+  opacity: 0.85;
+}
+
+.menu-saves-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.menu-saves-head h2 {
+  margin: 0;
+}
+
+.menu-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.menu-panel h2 {
+  margin: 0 0 8px;
+  font-size: var(--fs-md);
+}
+
+.save-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.save-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--c-line);
+}
+
+.save-info {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Zeile 1: Name fett, daneben die Marke der Zwischenspeicherung */
+.save-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  font-size: var(--fs-base);
+  font-weight: 700;
+}
+
+.save-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.save-mark {
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--r-sm);
+  color: var(--c-ink-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Zeile 2: Saison, Tag und Geld; Zeile 3: Zeitpunkt klein und gedämpft */
+.save-meta {
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+}
+
+.save-time {
+  font-size: var(--fs-xs);
+  color: var(--c-ink-muted);
+}
+
+/* Laden, Exportieren, Löschen rechts, brechen nicht um */
+.save-actions {
+  display: flex;
+  flex: none;
+  gap: var(--sp-2);
+}
+
+.save-actions .btn {
+  white-space: nowrap;
+}
+
+.empty {
+  opacity: 0.6;
+}
+
+/* Dialog */
+.dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-backdrop);
+  pointer-events: auto;
+}
+
+.dialog {
+  width: min(400px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 22px;
+  border-radius: var(--r-lg);
+  background: var(--c-surface-solid);
+  color: var(--c-ink);
+  box-shadow: var(--shadow-2);
+}
+
+.dialog h2 {
+  margin: 0 0 8px;
+  font-size: var(--fs-lg);
+}
+
+.dialog p {
+  margin: 0 0 18px;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.dialog-buttons .btn {
+  white-space: nowrap;
+}
+
+.dialog .table {
+  margin-bottom: var(--sp-4);
+}
+
+/* Knöpfe der Sitzung oben rechts */
+.session-buttons {
+  position: absolute;
+  z-index: var(--z-hud);
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+/* Gerätehinweis „Nur für Computer“: über allem, auch über anderen Dialogen */
+.dialog-backdrop.device-backdrop {
+  z-index: var(--z-system);
+}
+
+/* Saisonbilanz: Tabelle in Abschnitten, Endkapital als Summenzeile */
+.season-table th:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.season-table tbody + tbody tr:first-child td {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--c-line);
+}
+
+.dialog.season-end {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.season-plus {
+  color: var(--c-positive);
+}
+
+.season-minus {
+  color: var(--c-negative);
+}
+
+/* Schwierigkeitsgrad beim neuen Spiel (src/app/difficulty-dialog.ts): drei gleich große Karten */
+.difficulty-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.difficulty-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.difficulty-card {
+  width: 100%;
+  height: 100%;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+}
+
+.difficulty-name {
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+
+.difficulty-fact {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.difficulty-value {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .difficulty-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Fokus in Fenstern sichtbar (Pfeiltasten wählen, Enter bestätigt); auch bei Fokus per Code */
+.dialog .btn:focus {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
+}

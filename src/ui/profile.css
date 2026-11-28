@@ -1,0 +1,60 @@
+/* Legende des Höhenprofils (src/ui/profile-panel.ts): kleine Karte unten rechts (links liegen Status-Karte und Fenster), nur im Modus sichtbar. */
+.session-ui > .profile-legend {
+  position: absolute;
+  z-index: var(--z-hud);
+  right: var(--sp-3);
+  bottom: calc(var(--sp-6) + var(--sp-4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.session-ui > .profile-legend[hidden] {
+  display: none;
+}
+
+.profile-legend-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  margin-bottom: var(--sp-1);
+}
+
+.profile-legend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.profile-legend-swatch {
+  flex: none;
+  width: var(--sp-5);
+  height: var(--sp-3);
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--r-sm);
+}
+
+/* Nicht bebaubar: Schraffur auch in der Legende (nur Streifen aus Textfarbe, keine festen Farben) */
+.profile-legend-steep .profile-legend-swatch {
+  background-image: repeating-linear-gradient(45deg, transparent 0 3px, var(--c-surface) 3px 5px);
+}
+
+.profile-legend-label {
+  min-width: 0;
+  font-weight: 600;
+}
+
+.profile-legend-range {
+  margin-left: auto;
+  padding-left: var(--sp-2);
+  color: var(--c-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-legend-note {
+  color: var(--c-ink-muted);
+}
+
+/* Der Rand der rechten Spalte über der Legende (`--profile-legend-h`) steht bei `.hud-right` in hud.css. */

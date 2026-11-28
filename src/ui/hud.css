@@ -1,0 +1,508 @@
+/* Oberfläche der Sitzung (src/ui/index.ts). Alle Klassen beginnen mit hud-. */
+
+/* Linke Spalte oben: Status-Karte, darunter Warnungen und Geld-Meldungen, darunter die Fenster
+   Bilanz, Bank und Pisten nach Art. Die Spalte hat selbst keine Ebene (kein z-index), damit jedes Kind seine eigene
+   `--z-*`-Ebene behält. Leerer Platz in der Spalte lässt Klicks zur Welt durch; die Fenster in der Spalte schrumpfen
+   (mit eigener Bildlaufleiste), wenn die Höhe nicht reicht. */
+.session-ui > .hud-left {
+  position: absolute;
+  top: var(--sp-3);
+  left: var(--sp-3);
+  /* Endet über Werkzeugleiste (unten 14 px, 56 px hoch) und Hinweis zum Werkzeug (darüber), damit ein offenes Fenster
+     beide nie verdeckt; es blättert stattdessen selbst. */
+  bottom: calc(var(--sp-6) * 3 + var(--sp-5));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  pointer-events: none;
+}
+
+.hud-left > * {
+  pointer-events: auto;
+}
+
+.hud-card {
+  position: relative;
+  z-index: var(--z-hud);
+  flex: none;
+  width: 300px;
+  max-width: calc(100vw - 250px);
+  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-base);
+  line-height: 1.25;
+  user-select: none;
+}
+
+.hud-balance {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-balance.hud-negative {
+  color: var(--c-negative);
+}
+
+/* Datum und Uhrzeit in eigener Zeile unter dem Kontostand, damit große Beträge nie anstoßen */
+.hud-clock {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Kennzahlen: einklappbarer Bereich mit Kopfzeile */
+.hud-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--c-ink-muted);
+}
+
+.hud-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.hud-grid[hidden] {
+  display: none;
+}
+
+/* Andrang begrenzt durch …: eigene Zeile über beide Spalten */
+.hud-limit {
+  grid-column: 1 / -1;
+}
+
+.hud-limit[hidden] {
+  display: none;
+}
+
+.hud-limit-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-plus {
+  color: var(--c-positive);
+}
+
+.hud-minus {
+  color: var(--c-negative);
+}
+
+.hud-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.hud-row-label {
+  flex: 1;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-muted);
+}
+
+.hud-ticket-value {
+  min-width: 4.2em;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-group {
+  display: flex;
+  gap: 4px;
+}
+
+.hud-group-fill {
+  flex: 1;
+}
+
+.hud-group-fill > .btn {
+  flex: 1;
+}
+
+/* Unter der Karte: Warnungen, darunter Geld-Meldungen. Ein eigenes Element der Spalte, damit sich die Karte
+   (Ticketpreis, Tempo, Bank/Bilanz) nie verschiebt, wenn Warnungen kommen oder gehen. Klicks gehen durch.
+   Ohne Warnung und ohne Meldung nimmt es keinen Platz ein. */
+.hud-left > .hud-below {
+  flex: none;
+  width: 300px;
+  max-width: calc(100vw - 250px);
+  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  pointer-events: none;
+}
+
+/* Offenes linkes Fenster (Bilanz, Bank, Pisten): es soll den freien Platz der Spalte nutzen. Darum klappt die Karte ihre
+   Kennzahlen weg (ihr gemerkter Zustand bleibt, beim Schließen ist alles wieder da) und die Warnungen schrumpfen auf die
+   wichtigste (Reihenfolge nach Stufe, siehe warnings.ts); das Fenster selbst füllt den Rest und blättert bei Bedarf. */
+.hud-left:has(> .panel:not([hidden])) .hud-card > .hud-section-head,
+.hud-left:has(> .panel:not([hidden])) .hud-card > .hud-grid,
+.hud-left:has(> .panel:not([hidden])) .hud-warnings > :nth-child(n + 2) {
+  display: none;
+}
+
+/* Die eine verbleibende Warnung bleibt einzeilig (voller Text im Titel beim Zeigen). */
+.hud-left:has(> .panel:not([hidden])) .hud-warnings .notice > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hud-below:not(:has(.notice, .hud-toast)) {
+  display: none;
+}
+
+.hud-warnings {
+  position: relative;
+  z-index: var(--z-hud);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-1);
+}
+
+.hud-warnings:empty {
+  display: none;
+}
+
+/* Warnungen stehen unter der Karte (.hud-below) und brauchen einen eigenen Schatten. */
+.hud-warnings .notice {
+  box-shadow: var(--shadow-1);
+}
+
+/* „+ n weitere“ / „Weniger anzeigen“: Knopf mit Fläche, damit er über der Welt lesbar bleibt (die Spalte lässt Klicks durch) */
+.hud-warnings-more {
+  align-self: flex-start;
+  pointer-events: auto;
+  background: var(--c-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.hud-warnings-more:hover {
+  background: var(--c-hover);
+}
+
+/* Zufriedenheit in der Status-Karte (Wert der Kennzahl, src/ui/hud-card.ts) */
+.hud-sat-good {
+  color: var(--c-positive);
+}
+
+.hud-sat-ok {
+  color: var(--c-caution);
+}
+
+.hud-sat-bad {
+  color: var(--c-negative);
+}
+
+/* Pause-Band oben mittig: zeigt ein stehendes Spiel; fängt keine Klicks, Meldungen (Toast) liegen darüber */
+.session-ui > .hud-pause {
+  position: absolute;
+  z-index: var(--z-hud);
+  top: var(--sp-3);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--c-dark);
+  color: var(--c-on-dark);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Schmale Fenster: Das Band liegt nicht mehr in der Knopfreihe oben rechts, sondern darunter, bricht um und bleibt
+   zwischen der linken Spalte (300 px + Rand) und der rechten Spalte (Breite: 100vw - 640px). */
+@media (max-width: 1100px) {
+  .session-ui > .hud-pause {
+    top: calc(var(--sp-3) + var(--btn-h) + var(--sp-2));
+    box-sizing: border-box;
+    max-width: calc(100vw - 640px);
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+.session-ui > .hud-pause[hidden] {
+  display: none;
+}
+
+/* Geld-Meldungen */
+.hud-toasts {
+  position: relative;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-toast {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-1);
+  font-weight: 600;
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.6s;
+}
+
+.hud-toast-minus {
+  color: var(--c-negative);
+}
+
+.hud-toast-plus {
+  color: var(--c-positive);
+}
+
+.hud-toast-info {
+  color: var(--c-ink);
+}
+
+.hud-toast-fading {
+  opacity: 0;
+}
+
+/* Werkzeugleiste unten Mitte */
+.hud-toolbar {
+  position: absolute;
+  z-index: var(--z-hud);
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--sp-2);
+  user-select: none;
+}
+
+.hud-toolbar .hud-undo[hidden] {
+  display: none;
+}
+
+.hud-toolbar .hud-undo {
+  margin-left: var(--sp-2);
+}
+
+.card.hud-toolbar {
+  padding: var(--sp-2);
+}
+
+/* Rechte Spalte oben (unter den Knöpfen Speichern und beenden / Hilfe): Bau-Menü und darunter entweder das
+   Auswahlfenster des aktiven Werkzeugs oder das Info-Fenster (nie beide). Wie die linke Spalte ohne eigene Ebene;
+   Menü, Auswahlfenster und Info-Fenster schrumpfen mit eigener Bildlaufleiste, wenn die Höhe nicht reicht. */
+.session-ui > .hud-right {
+  position: absolute;
+  top: calc(var(--sp-3) + var(--btn-h) + var(--sp-3));
+  right: var(--sp-3);
+  bottom: calc(var(--sp-6) * 3);
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  /* Endet über der Legende des Höhenprofils und scrollt, statt unter ihr zu verschwinden: `--profile-legend-h` setzt
+     profile-panel.ts auf die Höhe der Legende, solange sie sichtbar ist (sonst 0 und kein Rand). */
+  margin-bottom: max(0px, calc(var(--profile-legend-h, 0px) - var(--sp-5)));
+  pointer-events: none;
+}
+
+.hud-right > * {
+  pointer-events: auto;
+}
+
+.hud-right > .card {
+  position: relative;
+  z-index: var(--z-hud);
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 270px;
+  max-width: 100%;
+  overflow-y: auto;
+}
+
+.hud-menu {
+  font-size: var(--fs-base);
+  user-select: none;
+}
+
+.hud-menu-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.hud-menu-head {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.hud-menu-cat {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.hud-menu-list[hidden] {
+  display: none;
+}
+
+.hud-menu-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0 6px;
+}
+
+/* Auswahlfenster des aktiven Werkzeugs (in der rechten Spalte unter dem Menü) */
+.hud-picker {
+  position: static;
+  font-size: var(--fs-base);
+  line-height: 1.25;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-picker[hidden] {
+  display: none;
+}
+
+.hud-picker-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--c-ink-muted);
+}
+
+.hud-picker-name {
+  font-weight: 700;
+}
+
+.hud-picker-line {
+  font-size: var(--fs-xs);
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-picker-widths {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.hud-picker-widths[hidden] {
+  display: none;
+}
+
+.hud-picker-middle {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.hud-picker-middle[hidden] {
+  display: none;
+}
+
+/* Kompakte Stufe (nutzbar ab 1024 × 640): Bau-Menü bleibt ganz sichtbar, das Auswahlfenster scrollt;
+   Karten und Werkzeugleiste etwas dichter. */
+.hud-right > .hud-menu {
+  flex-shrink: 0;
+  max-height: 60%;
+}
+
+@media (max-height: 700px) {
+  .card.hud-card {
+    padding: var(--sp-2) var(--sp-3);
+    gap: var(--sp-1);
+  }
+
+  .hud-right > .card {
+    padding: var(--sp-2);
+  }
+
+  .session-ui > .hud-right {
+    bottom: calc(var(--sp-6) * 2 + var(--sp-4));
+  }
+}
+
+@media (max-width: 640px) {
+  .card.hud-card {
+    font-size: var(--fs-sm);
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  .hud-balance {
+    font-size: var(--fs-lg);
+  }
+}
+
+.hud-season {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  opacity: 0.85;
+}
+
+.hud-season-text {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-season-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: var(--r-sm);
+  background: var(--c-track);
+  overflow: hidden;
+}
+
+.hud-season-fill {
+  height: 100%;
+  background: var(--c-accent);
+}
+
+/* Einklappbare Auswahlfenster (src/ui/picker-collapse.ts) */
+.hud-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-picker-head .hud-picker-title {
+  flex: 1;
+}
+
+.hud-picker-collapsed {
+  gap: 0;
+}
+
+.hud-picker-collapsed > :not(.hud-picker-head) {
+  display: none !important;
+}

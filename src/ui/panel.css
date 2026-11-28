@@ -1,0 +1,168 @@
+/* Fenster der Oberfläche: Tagesbilanz, Bank, Pisten nach Art, Info (src/ui/day-summary.ts, loan.ts, piste-types.ts,
+   info-panel.ts). Klassen beginnen mit panel-. Die Fenster liegen nicht mehr mittig über dem Berg, sondern in den
+   Spalten am Rand (Bilanz, Bank, Pisten links unter der Status-Karte, Info rechts unter dem Bau-Menü; siehe hud.css).
+   Sie sind Kinder der Spalte, schrumpfen bei wenig Höhe und blättern dann selbst. */
+
+.panel {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  box-sizing: border-box;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--c-ink);
+  font-size: var(--fs-base);
+  z-index: var(--z-panel);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel .table {
+  margin-bottom: var(--sp-3);
+}
+
+.panel-title {
+  margin: 0 0 10px;
+  padding-right: var(--sp-6);
+  font-size: var(--fs-md);
+}
+
+.panel-plus {
+  color: var(--c-positive);
+}
+
+.panel-minus {
+  color: var(--c-negative);
+}
+
+.panel-sub {
+  margin: 8px 0 4px;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-muted);
+}
+
+.panel-history td {
+  font-size: var(--fs-sm);
+}
+
+.panel-limiting td {
+  font-weight: 600;
+}
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.panel-note {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  color: var(--c-ink-muted);
+}
+
+.panel-error {
+  min-height: 1.1em;
+  margin: 0 0 6px;
+  color: var(--c-negative);
+  font-size: var(--fs-sm);
+}
+
+/* Info-Fenster (src/ui/info-panel.ts): rechte Spalte unter dem Bau-Menü */
+.info-panel {
+  width: 320px;
+}
+
+.panel-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  cursor: pointer;
+}
+
+.info-level-low {
+  color: var(--c-positive);
+}
+
+.info-level-mid {
+  color: var(--c-caution);
+}
+
+.info-level-high {
+  color: var(--c-negative);
+  font-weight: 700;
+}
+
+/* Umbenennen im Info-Fenster */
+.panel-rename {
+  margin: 0 0 8px;
+}
+
+.panel-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--r-md);
+  background: var(--c-surface-solid);
+  color: inherit;
+  font: inherit;
+}
+
+.info-panel > .btn:not(.panel-close) {
+  display: flex;
+  width: 100%;
+  margin-bottom: var(--sp-2);
+}
+
+.info-panel .table td:last-child {
+  white-space: normal;
+  max-width: 14rem;
+}
+
+/* Fenster „Pisten nach Art“ (src/ui/piste-types.ts) */
+.panel-piste-types {
+  width: 440px;
+}
+
+.piste-type-blue {
+  color: var(--c-piste-blue);
+  font-weight: 700;
+}
+
+.piste-type-red {
+  color: var(--c-piste-red);
+  font-weight: 700;
+}
+
+.piste-type-black {
+  color: var(--c-piste-black);
+  font-weight: 700;
+}
+
+/* „×“-Knopf (src/ui/close-button.ts, btn btn-ghost btn-icon): hier nur Platz und Farbe in Fenstern und Dialogen. */
+.btn.panel-close {
+  position: absolute;
+  top: var(--sp-1);
+  right: var(--sp-1);
+  color: var(--c-ink-muted);
+}
+
+.btn.panel-close:hover:not(:disabled) {
+  background: var(--c-hover-strong);
+  color: var(--c-ink);
+}
+
+.help-dialog,
+.settings-dialog {
+  position: relative;
+}

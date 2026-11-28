@@ -1,0 +1,200 @@
+// Shader-Baustein für Höhennebel, Entfernungsdunst und Himmel (ersetzt den früheren Randnebel und `scene.fog`).
+// Formeln und GLSL stehen in `atmosphere-model.ts`; hier die gemeinsamen Uniforms (ein Objekt für alle Materialien, per Referenz)
+// und das Einhängen in die Shader von three. Läuft ohne `USE_FOG`: `#include <fog_fragment>` wird ersetzt, `scene.fog` bleibt leer.
+//
+// Rolle 'surface': Boden, Bäume, Bildtafeln, Kulisse (später Gebäude, Lifte, Gäste); Rolle 'sky': Himmelskuppel. Beide rechnen die
+// Himmelsfarbe mit derselben Funktion `atmoSky`, daher ist ein Punkt mit Randfaktor 1 genau so hell wie der Himmel dahinter.
+import * as THREE from 'three';
+import { ownedRects, type LandState } from '../core/land';
+import {
+  type AtmosphereParams,
+  DEFAULT_ATMOSPHERE_PARAMS,
+  ATMOSPHERE_FRAGMENT_GLSL,
+  ATMOSPHERE_VERTEX_GLSL,
+  LAND_RECT_SLOTS,
+  PROFILE_HAZE_STRENGTH,
+} from './atmosphere-model';
+
+export type AtmosphereRole = 'surface' | 'sky';
+
+/** Leere Plätze der Rechteckliste liegen weit weg. */
+const FAR = 1e7;
+const landRects: THREE.Vector4[] = Array.from({ length: LAND_RECT_SLOTS }, () => new THREE.Vector4(FAR, FAR, FAR, FAR));
+/** Rechtecke des eigenen Landes (x0, z0, x1, z1); auch der Profil-Shader (R4) schraffiert damit ungekauftes Land. */
+export const landRectsUniform = { value: landRects };
+
+const D = DEFAULT_ATMOSPHERE_PARAMS;
+
+/** Gemeinsame Uniforms aller Materialien (Farben im Ausgaberaum sRGB, wie `gl_FragColor` an der Stelle von `fog_fragment`). */
+export const atmosphereUniforms = {
+  uLandRects: landRectsUniform,
+  uAtmoSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  uAtmoHaze: { value: new THREE.Vector3(0.71, 0.83, 0.93) },
+  uAtmoSunHaze: { value: new THREE.Vector3(1, 0.94, 0.86) },
+  uAtmoSkyLow: { value: new THREE.Vector3(0.61, 0.78, 0.94) },
+  uAtmoZenith: { value: new THREE.Vector3(0.25, 0.53, 0.82) },
+  uAtmoBase: { value: 0 },
+  uAtmoStrength: { value: 1 },
+  /** (σ0, 1/H0, σ1, 1/H1): Dichte am Talboden (1/m) und Kehrwert der Skalenhöhe (1/m) von Talnebel und Dunst. */
+  uAtmoFog: { value: new THREE.Vector4(D.valleyDensity, 1 / D.valleyHeight, D.hazeDensity, 1 / D.hazeHeight) },
+  /** (Anteil nah, Abstand nah, Anteil fern, Abstand fern): Randfaktor auf ungekauftem Land. */
+  uAtmoEdge: { value: new THREE.Vector4(D.edgeNearAmount, D.edgeNearDistance, D.edgeFarAmount, D.edgeFarDistance) },
+  /** (Länge der Endrampe hinter dem Kartenende, Einsatz-Abstand fürs eigene Land, Sonnenstreuung Stärke, Potenz). */
+  uAtmoRamp: { value: new THREE.Vector4(D.edgeFull, D.landFade, D.sunHazeStrength, D.sunHazePower) },
+};
+
+/** Schreibt Parameter in die Uniforms (Dichten als Kehrwert der Höhe, wie im GLSL). */
+function applyParams(p: Readonly<AtmosphereParams>): void {
+  atmosphereUniforms.uAtmoFog.value.set(p.valleyDensity, 1 / p.valleyHeight, p.hazeDensity, 1 / p.hazeHeight);
+  atmosphereUniforms.uAtmoEdge.value.set(p.edgeNearAmount, p.edgeNearDistance, p.edgeFarAmount, p.edgeFarDistance);
+  atmosphereUniforms.uAtmoRamp.value.set(p.edgeFull, p.landFade, p.sunHazeStrength, p.sunHazePower);
+}
+
+/** Liest die Parameter aus den Uniforms zurück. */
+export function getAtmosphereParams(): AtmosphereParams {
+  const fog = atmosphereUniforms.uAtmoFog.value;
+  const edge = atmosphereUniforms.uAtmoEdge.value;
+  const ramp = atmosphereUniforms.uAtmoRamp.value;
+  return {
+    valleyDensity: fog.x,
+    valleyHeight: 1 / fog.y,
+    hazeDensity: fog.z,
+    hazeHeight: 1 / fog.w,
+    edgeNearAmount: edge.x,
+    edgeNearDistance: edge.y,
+    edgeFarAmount: edge.z,
+    edgeFarDistance: edge.w,
+    edgeFull: ramp.x,
+    landFade: ramp.y,
+    sunHazeStrength: ramp.z,
+    sunHazePower: ramp.w,
+  };
+}
+
+/** Ändert einzelne Parameter (die übrigen bleiben), wirkt sofort in allen Materialien. */
+export function setAtmosphereParams(change: Partial<AtmosphereParams>): void {
+  applyParams({ ...getAtmosphereParams(), ...change });
+}
+
+/** Setzt alle Parameter auf die Konstanten aus `atmosphere-model.ts` zurück. */
+export function resetAtmosphereParams(): void {
+  applyParams(DEFAULT_ATMOSPHERE_PARAMS);
+}
+
+/** Übernimmt den Landbesitz (beim Start der Sitzung und nach jedem Kauf). */
+export function setAtmosphereLand(land: Pick<LandState, 'blocks'> | undefined): void {
+  const rects = ownedRects(land);
+  landRects.forEach((vector, index) => {
+    const rect = rects[index];
+    if (rect) vector.set(rect.x0, rect.z0, rect.x1, rect.z1);
+    else vector.set(FAR, FAR, FAR, FAR);
+  });
+}
+
+/** Licht des Tages, wie `SunState` in src/app/lighting.ts. */
+export interface AtmosphereLight {
+  direction: THREE.Vector3;
+  haze: THREE.Color;
+  sunHaze: THREE.Color;
+  skyLow: THREE.Color;
+  zenith: THREE.Color;
+}
+
+const rgb = { r: 0, g: 0, b: 0 };
+const setColor = (target: THREE.Vector3, color: THREE.Color): void => {
+  color.getRGB(rgb, THREE.SRGBColorSpace);
+  target.set(rgb.r, rgb.g, rgb.b);
+};
+
+/** Übernimmt Sonnenrichtung und Tagesfarben; `baseY` = Talboden (Bezug der Schichthöhen). */
+export function updateAtmosphere(light: AtmosphereLight, baseY: number): void {
+  atmosphereUniforms.uAtmoSunDir.value.copy(light.direction).normalize();
+  setColor(atmosphereUniforms.uAtmoHaze.value, light.haze);
+  setColor(atmosphereUniforms.uAtmoSunHaze.value, light.sunHaze);
+  setColor(atmosphereUniforms.uAtmoSkyLow.value, light.skyLow);
+  setColor(atmosphereUniforms.uAtmoZenith.value, light.zenith);
+  atmosphereUniforms.uAtmoBase.value = baseY;
+}
+
+/** Höhenprofil (Taste H): schwächerer Dunst; der Randfaktor bleibt voll. */
+export function setAtmosphereProfile(active: boolean): void {
+  atmosphereUniforms.uAtmoStrength.value = active ? PROFILE_HAZE_STRENGTH : 1;
+}
+
+/** Vertex: Weltvektor Kamera → Punkt (gilt für Netze, Instanzen, Bildtafeln und Points, weil `mvPosition` überall der Ort im Blickraum ist). */
+const VERTEX_RAY = 'vAtmoRay = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;';
+const VERTEX_EDGE = 'vec2 atmoEdgeLand = atmoEdge( cameraPosition.xz + vAtmoRay.xz );\nvAtmoEdge = atmoEdgeLand.x;\nvAtmoLand = atmoEdgeLand.y;';
+
+const FRAGMENT_SURFACE = `vec3 atmoDir = normalize( vAtmoRay );
+float atmoT = mix( 1.0, atmoTransmittance( cameraPosition.y, vAtmoRay ), vAtmoLand );
+gl_FragColor.rgb = mix( mix( atmoHaze( atmoDir ), gl_FragColor.rgb, atmoT ), atmoSky( atmoDir ), vAtmoEdge );`;
+const FRAGMENT_SKY = `vec3 atmoDir = normalize( vAtmoRay );
+gl_FragColor.rgb = atmoSky( atmoDir );`;
+
+/**
+ * Hängt den Baustein an ein Material (immer zuletzt: ein schon gesetztes `onBeforeCompile` läuft zuerst, sein Programm-Schlüssel
+ * bleibt Teil des neuen). Der Baustein setzt hinter `#include <fog_vertex>` an und ersetzt `#include <fog_fragment>`.
+ */
+export function installAtmosphere(material: THREE.Material, role: AtmosphereRole): void {
+  const previous = material.onBeforeCompile;
+  // Schlüssel jetzt festhalten (der Standardschlüssel ist der Text von `onBeforeCompile`, der gleich ersetzt wird).
+  const previousKey = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
+    if (!shader.vertexShader.includes('#include <fog_vertex>') || !shader.fragmentShader.includes('#include <fog_fragment>')) {
+      console.warn(`installAtmosphere: Anker fehlt im Shader von ${material.type}, Nebel wirkungslos`);
+    }
+    Object.assign(shader.uniforms, atmosphereUniforms);
+    const surface = role === 'surface';
+    const vertexHead = `#include <common>\nvarying highp vec3 vAtmoRay;${surface ? ATMOSPHERE_VERTEX_GLSL : ''}`;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', vertexHead)
+      .replace('#include <fog_vertex>', `#include <fog_vertex>\n${VERTEX_RAY}${surface ? `\n${VERTEX_EDGE}` : ''}`);
+    const fragmentHead = `#include <common>
+${surface ? '' : '#define ATMO_SKY\n'}varying highp vec3 vAtmoRay;
+${surface ? 'varying float vAtmoEdge;\nvarying float vAtmoLand;\n' : ''}${ATMOSPHERE_FRAGMENT_GLSL}`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', fragmentHead)
+      .replace('#include <fog_fragment>', surface ? FRAGMENT_SURFACE : FRAGMENT_SKY);
+  };
+  material.customProgramCacheKey = () => `${previousKey}|atmo-${role}`;
+}
+
+/**
+ * Nur im Entwicklungsmodus: Regler in der Browser-Konsole.
+ *   __atmosphere.get()                      aktuelle Werte (Parameter plus `strength`)
+ *   __atmosphere.set({ valleyDensity: 1e-4, edgeFull: 900 })   einzelne Werte ändern, wirkt sofort
+ *   __atmosphere.reset()                    alle Werte auf die Standardwerte
+ * Parameter (Einheit, Standard):
+ *   valleyDensity (1/m, 6e-5)  Talnebel-Dichte am Talboden;   valleyHeight (m, 500)  dessen Skalenhöhe
+ *   hazeDensity (1/m, 2e-5)    Dunst-Dichte am Talboden;      hazeHeight (m, 6000)   dessen Skalenhöhe
+ *   edgeNearAmount (0..1, 0,3) Randfaktor nach edgeNearDistance (m, 150) Abstand zum eigenen Land
+ *   edgeFarAmount (0..1, 0,55) Randfaktor nach edgeFarDistance (m, 900) Abstand zum eigenen Land
+ *   edgeFull (m, 600)          Länge der Endrampe hinter dem Kartenende bis Randfaktor 1
+ *   landFade (m, 500)          Abstand zum eigenen Land, ab dem Talnebel und Dunst voll wirken (0 auf eigenem Land)
+ *   sunHazeStrength (0..1, 0,55) Stärke der Sonnenstreuung;   sunHazePower (6)  Enge (Potenz des Kosinus)
+ *   strength (1)               Faktor auf alle Dichten (`uAtmoStrength`; das Höhenprofil setzt ihn selbst auf 0,4)
+ * Die Uniforms selbst (Farben, Sonne usw.) hängen als `__atmosphere.uniforms`.
+ */
+export interface AtmosphereDevApi {
+  get(): AtmosphereParams & { strength: number };
+  set(change: Partial<AtmosphereParams & { strength: number }>): void;
+  reset(): void;
+  uniforms: typeof atmosphereUniforms;
+}
+
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  const api: AtmosphereDevApi = {
+    get: () => ({ ...getAtmosphereParams(), strength: atmosphereUniforms.uAtmoStrength.value }),
+    set: ({ strength, ...params }) => {
+      setAtmosphereParams(params);
+      if (strength !== undefined) atmosphereUniforms.uAtmoStrength.value = strength;
+    },
+    reset: () => {
+      resetAtmosphereParams();
+      atmosphereUniforms.uAtmoStrength.value = 1;
+    },
+    uniforms: atmosphereUniforms,
+  };
+  (window as unknown as { __atmosphere?: AtmosphereDevApi }).__atmosphere = api;
+}
