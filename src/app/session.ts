@@ -6,28 +6,42 @@ import { createHelpButton } from '../ui/help-panel';
 import { createProfileButton, createProfileLegend } from '../ui/profile-panel';
 import { openModalCount } from '../ui/modal-stack';
 import { createSettingsButton } from '../ui/settings-panel';
-import { createLighting } from './lighting';
-import { SIM_STEP, FixedStepClock } from '../core/loop';
+import { computeWarnings, type GiveUpRecord } from '../ui/warnings';
+import { CAMERA_NEAR, cameraFar, createLighting } from './lighting';
+import { GAME_SECONDS_PER_REAL_SECOND, SIM_STEP, FixedStepClock } from '../core/loop';
 import type { KeyValueStore } from '../core/save';
 import { buildSeasonSummary } from '../core/season';
 import type { GameState } from '../core/state';
 import { showDialog } from './dialog';
+import { installDevHooks } from './dev-hooks';
 import { DisplayClock } from './display-clock';
+import { FrameProfile } from './frame-profile';
+import { createRenderPipeline, type RenderPipeline } from './render-pipeline';
 import { showSeasonEnd } from './season-end';
 import {
   autosaveOnLeave,
   autosaveOnVisibility,
   budgetExceeded,
+  driveClockSeconds,
+  driveDisplayRate,
+  driveNoticesDue,
   frameSecondsSince,
   saveBeforeExit,
+  shouldLeaveDrive,
   shouldShowSeasonEnd,
+  simBudgetMs,
   skipFrame,
 } from './session-decisions';
 import { runTeardown, updateViews, type UpdatableView } from './session-errors';
 import { createSaver } from './session-saving';
 import { VIEW_FACTORIES } from './modules';
 import { startGame } from './sim-setup';
-import { ProfileMode, ToolState, type ConfirmRequest, type ViewContext, type ViewModule } from './view';
+import { CameraJump, DriveMode, ProfileMode, ToolState, type ConfirmRequest, type ViewContext, type ViewModule } from './view';
+
+/** Höchstzahl gemerkter Aufgeber für die Warnungen im Fahrmodus (wie im HUD). */
+const MAX_DRIVE_GIVE_UPS = 50;
+/** Startwert des Warnungs-Takts: sofort fällig (beim Einstieg erscheinen die Warnungen im ersten Bild). */
+const DRIVE_NOTICE_START = Number.POSITIVE_INFINITY;
 
 /** Rückfrage als Dialog: nur „ja“ bestätigt; Escape und Abbrechen verneinen, bei Abriss ist „Abbrechen“ vorbelegt. */
 async function askConfirm(host: HTMLElement, request: ConfirmRequest): Promise<boolean> {
@@ -74,6 +88,9 @@ export function runSession(options: SessionOptions): Promise<void> {
   let profileControl: ReturnType<typeof createProfileButton> | null = null;
   let disposeLegend: (() => void) | null = null;
   let offDayEnded: (() => void) | null = null;
+  let offGaveUp: (() => void) | null = null;
+  let offDevHooks: (() => void) | null = null;
+  let pipelineH: RenderPipeline | null = null;
   const views: ViewModule[] = [];
   // Platzhalter, die nach dem Aufbau echt belegt werden (Browser-Ereignisse).
   let onBeforeUnload: ((event: BeforeUnloadEvent) => void) | null = null;
@@ -91,6 +108,8 @@ export function runSession(options: SessionOptions): Promise<void> {
         profileControl && (() => profileControl?.dispose()),
         disposeLegend,
         offDayEnded,
+        offGaveUp,
+        offDevHooks,
         onBeforeUnload && (() => window.removeEventListener('beforeunload', onBeforeUnload as EventListener)),
         onPageHide && (() => window.removeEventListener('pagehide', onPageHide as EventListener)),
         onVisibility && (() => document.removeEventListener('visibilitychange', onVisibility as EventListener)),
@@ -98,6 +117,7 @@ export function runSession(options: SessionOptions): Promise<void> {
         ...[...views].reverse().map((view) => () => view.dispose()),
         lightingH && (() => lightingH?.dispose()),
         gameH && (() => gameH?.dispose()),
+        pipelineH && (() => pipelineH?.dispose()),
         sceneH && (() => sceneH?.clear()),
         uiRootH && (() => uiRootH?.remove()),
         () => renderer.clear(),
@@ -114,8 +134,12 @@ export function runSession(options: SessionOptions): Promise<void> {
 
   const scene = new THREE.Scene();
   sceneH = scene;
-  const camera = new THREE.PerspectiveCamera(45, 1, 1, Math.max(terrain.width, terrain.depth) * 6);
+  const camera = new THREE.PerspectiveCamera(45, 1, CAMERA_NEAR, cameraFar(terrain));
   const lighting = createLighting(scene, renderer, terrain, camera);
+  // Bildweg W1a: Tone-Mapping und Kantenglättung je Qualitätsstufe (render-pipeline.ts).
+  // Die Linse der Ich-Sicht kommt aus dem Fahrmodus (`ctx` entsteht erst unten; gelesen wird erst beim Zeichnen).
+  const pipeline = createRenderPipeline(renderer, scene, camera, () => ctx.drive.lens);
+  pipelineH = pipeline;
   lightingH = lighting;
 
   const uiRoot = document.createElement('div');
@@ -123,9 +147,27 @@ export function runSession(options: SessionOptions): Promise<void> {
   uiRootH = uiRoot;
   uiHost.append(uiRoot);
 
-  const ctx: ViewContext = { scene, camera, renderer, canvas, uiRoot, modalOpen: () => openModalCount() > 0, confirm: (request) => askConfirm(uiRoot, request), game, terrain, tools: new ToolState(), profile: new ProfileMode(), display: new DisplayClock() };
+  const ctx: ViewContext = { scene, camera, renderer, canvas, uiRoot, modalOpen: () => openModalCount() > 0, confirm: (request) => askConfirm(uiRoot, request), game, terrain, tools: new ToolState(), profile: new ProfileMode(), drive: new DriveMode(), cameraJump: new CameraJump(), display: new DisplayClock() };
   // Jede Ansicht sofort eintragen: wirft eine spätere Fabrik, räumt `finish` die bereits erzeugten auf.
-  for (const factory of VIEW_FACTORIES) views.push(factory(ctx));
+  // Bildzeit-Messung (nur Entwicklungsserver): Dauer je Abschnitt und je Ansicht in ms.
+  const frameProfile = import.meta.env.DEV ? new FrameProfile() : null;
+  const frameParts: Record<string, number> = {};
+  const lap = (part: string, start: number): number => {
+    const end = performance.now();
+    frameParts[part] = (frameParts[part] ?? 0) + end - start;
+    return end;
+  };
+  for (const factory of VIEW_FACTORIES) {
+    const view = factory(ctx);
+    if (!frameProfile) {
+      views.push(view);
+      continue;
+    }
+    const part = `view:${view.name}`;
+    views.push({ name: view.name, update: (seconds) => { const start = performance.now(); try { view.update(seconds); } finally { lap(part, start); } }, dispose: () => view.dispose() });
+  }
+  // Entwicklungs-Haken `__renderStats`, `__grafik`, `__frameStats` (Konsole); im Produktions-Build fällt das samt Datei weg.
+  if (import.meta.env.DEV) offDevHooks = installDevHooks(ctx, frameProfile ?? undefined, () => pipeline.frame);
 
   // Speichern, Zwischenspeichern und der Merker für ungespeicherte Änderungen (session-saving.ts).
   const saver = createSaver({
@@ -143,9 +185,20 @@ export function runSession(options: SessionOptions): Promise<void> {
   const { isDirty, save, autosave, hasOwnSave, removeOwnAutosave } = saver;
 
   // Zusätzlich zum Zeitintervall: bei jedem Tagesende zwischenspeichern (es gibt keinen Speichern-Knopf mehr).
+  // Betriebsschluss im Fahrmodus: Merker für die Schleife (sie verlässt den Fahrmodus, bevor die Darstellung den Nachtsprung sieht).
+  let dayEndedInFrame = false;
   offDayEnded = game.events.on('dayEnded', () => {
+    dayEndedInFrame = true;
     if (autosaveOnLeave(isDirty())) autosave();
   });
+  // Warnungen fürs Fahr-HUD (`ui/` darf von `rider/` nicht importiert werden): die Sitzung rechnet sie wie die HUD-Karte und
+  // reicht nur Texte über `ctx.drive`. Aufgeber merkt sie sich selbst (wie `ui/index.ts`).
+  const giveUps: GiveUpRecord[] = [];
+  offGaveUp = game.events.on('guestGaveUp', (event) => {
+    giveUps.push({ time: state.time, reason: event.reason, ...(event.skill ? { skill: event.skill } : {}) });
+    while (giveUps.length > MAX_DRIVE_GIVE_UPS) giveUps.shift();
+  });
+  let noticeClock = DRIVE_NOTICE_START;
 
   // Browser-Ereignisse
   onBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -163,6 +216,7 @@ export function runSession(options: SessionOptions): Promise<void> {
     const width = window.innerWidth;
     const height = window.innerHeight;
     renderer.setSize(width, height, false);
+    pipeline.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   };
@@ -203,17 +257,33 @@ export function runSession(options: SessionOptions): Promise<void> {
     if (skipFrame(timestamp, lastFrame)) return;
     const frameSeconds = frameSecondsSince(timestamp, lastFrame);
     lastFrame = timestamp;
-    const steps = dialogOpen ? 0 : clock.advance(frameSeconds, state.speed);
+    for (const key of Object.keys(frameParts)) delete frameParts[key];
+    let mark = frameProfile ? performance.now() : 0;
+    let stepsDone = 0;
+    // Fahrmodus: die Welt läuft in Echtzeit (Zeitfaktor der Sitzung), `state.speed` bleibt unberührt und kommt beim Verlassen zurück.
+    const driving = ctx.drive.active;
+    const steps = dialogOpen
+      ? 0
+      : driving
+        ? clock.advance(driveClockSeconds(frameSeconds, ctx.drive.boost, ctx.drive.paused, GAME_SECONDS_PER_REAL_SECOND), 1)
+        : clock.advance(frameSeconds, state.speed);
+    const budgetMs = simBudgetMs(frameSeconds * 1000);
     const budgetStart = performance.now();
     for (let i = 0; i < steps; i++) {
       game.step(SIM_STEP);
+      stepsDone++;
       // Ein Schritt kostet bei vielen Gästen über 1 ms, die Zeitmessung nur Mikrosekunden: nach jedem Schritt prüfen.
       // Bei Überschreitung verfällt der Rest dieses Bildes.
-      if (budgetExceeded(i, steps, performance.now() - budgetStart)) {
+      if (budgetExceeded(i, steps, performance.now() - budgetStart, budgetMs)) {
         clock.reset();
         break;
       }
     }
+    if (frameProfile) mark = lap('sim', mark);
+    // Betriebsschluss oder Saisonende: zurück ins Management, bevor die Darstellung den Sprung auf den nächsten Morgen als Fahrer
+    // erlebt und bevor das Saisonfenster erscheint (die Tagesbilanz öffnet sich dabei nicht von selbst).
+    if (shouldLeaveDrive(ctx.drive.active, dayEndedInFrame, state.season.ended)) ctx.drive.exit();
+    dayEndedInFrame = false;
     if (saver.autosaveIsDue()) autosave();
     if (shouldShowSeasonEnd(state.season.ended, dialogOpen)) {
       handleSeasonEnd().catch(() => {
@@ -228,15 +298,34 @@ export function runSession(options: SessionOptions): Promise<void> {
       });
     }
     // Anzeigeuhr: einmal pro Bild, nach den Schritten; Sessel und Figuren laufen darauf, nicht auf state.time.
-    ctx.display.advance(frameSeconds, state.speed, state.time);
+    ctx.display.advance(frameSeconds, state.speed, state.time, ctx.drive.active ? driveDisplayRate(ctx.drive.boost, ctx.drive.paused) : undefined);
+    // Warnungen fürs Fahr-HUD im Takt (nur im Fahrmodus; beim Einstieg sofort).
+    if (ctx.drive.active) {
+      noticeClock += frameSeconds;
+      if (driveNoticesDue(noticeClock)) {
+        noticeClock = 0;
+        ctx.drive.setNotices(computeWarnings(state, giveUps, terrain).map((w) => ({ text: w.text, level: w.level })));
+      }
+    } else {
+      noticeClock = DRIVE_NOTICE_START;
+    }
+    if (frameProfile) lap('session', mark);
     updateViews(views, frameSeconds, failedViews, (error) => {
       // Eine Ansicht wirft: einmal melden und sichern, das Bild läuft mit den übrigen Ansichten weiter.
       console.error('Fehler in einer Ansicht', error);
       if (isDirty()) autosave();
       void showDialog(uiRoot, 'Fehler in der Darstellung', 'Ein Teil der Darstellung ist ausgefallen. Das Spiel wurde zwischengespeichert; speichere und starte es am besten neu.', [{ value: 'ok', label: 'OK' }], 'ok');
     });
-    lighting.update(state.time, frameSeconds);
-    renderer.render(scene, camera);
+    if (frameProfile) mark = performance.now();
+    // Nahe Schattenkarte folgt im Fahrmodus dem Fahrer.
+    const rider = ctx.drive.active ? ctx.drive.telemetry : null;
+    lighting.update(state.time, frameSeconds, rider?.x ?? null, rider?.z ?? null);
+    if (frameProfile) mark = lap('lighting', mark);
+    pipeline.render(frameSeconds * 1000);
+    if (frameProfile) {
+      lap('render', mark);
+      frameProfile.record({ interval: frameSeconds * 1000, parts: { ...frameParts }, steps: stepsDone });
+    }
   });
 
   {

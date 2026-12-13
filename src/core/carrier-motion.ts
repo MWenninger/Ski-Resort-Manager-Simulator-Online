@@ -207,8 +207,15 @@ export function carrierPosition(
   const turn = layout.turn;
   const virtualLoop = Math.max(1e-6, layout.virtualLoop);
   const total = Math.max(0, displayTime) * speed + index * layout.spacing;
-  const lap = Math.floor(total / virtualLoop);
-  const s = realFromVirtual(layout, total - lap * virtualLoop);
+  let lap = Math.floor(total / virtualLoop);
+  let rest = total - lap * virtualLoop;
+  // Rundung: liegt der Rest bis auf 1e-9 · Umlauf am Umlaufende (z. B. Zeit + eine Umlaufzeit), zählt schon der nächste
+  // Umlauf; sonst stünde das Fahrzeug am Ende der unteren Wendekurve statt am Anfang der Bergfahrt.
+  if (virtualLoop - rest < 1e-9 * virtualLoop) {
+    lap++;
+    rest = 0;
+  }
+  const s = realFromVirtual(layout, rest);
   if (s < length) return { along: s, goingUp: true, lap, turning: null };
   if (s < length + turn) return { along: length, goingUp: true, lap, turning: { end: 'top', t: (s - length) / Math.max(1e-6, turn) } };
   if (s < length * 2 + turn) return { along: length - (s - length - turn), goingUp: false, lap, turning: null };

@@ -2,7 +2,7 @@
 // Hotels, in die Szene projiziert. Gleiche Technik wie das Parkplatz-Label (parking-label.ts, Gerüst in
 // label-host-render.ts), in jeder Zoomstufe sichtbar. Liest nur den Zustand.
 import * as THREE from 'three';
-import { occupiedBeds, totalBeds } from '../core/hotel';
+import { HOTEL_FLOOR_HEIGHT, HOTEL_MAX_BEDS, HOTEL_ROOF_RISE, hotelFloors, occupiedBeds, totalBeds } from '../core/hotel';
 import type { Guest, Hotel } from '../core/state';
 import type { Terrain } from '../core/terrain';
 import { LABEL_PRIORITY } from './label-layout';
@@ -12,6 +12,14 @@ import { SingleBadgeLabel } from './label-host-render';
 export function hotelLabelText(hotels: readonly Pick<Hotel, 'id' | 'beds'>[], guests: readonly Pick<Guest, 'hotelId'>[]): string {
   return `Hotels ${occupiedBeds(hotels, guests)}/${totalBeds(hotels)}`;
 }
+
+/** Abstand des Labels über der Oberkante (Dachfirst) des höchsten Hotels (m). */
+const HOTEL_LABEL_CLEARANCE = 2;
+/**
+ * Label so hoch über dem Gelände der Hotelmitte (m): Firsthöhe des größten Ausbaus (Stockwerke × Stockwerkshöhe plus
+ * Dachfirst, in echten Metern) plus `HOTEL_LABEL_CLEARANCE`.
+ */
+export const HOTEL_LABEL_HEIGHT = hotelFloors({ beds: HOTEL_MAX_BEDS }) * HOTEL_FLOOR_HEIGHT + HOTEL_ROOF_RISE + HOTEL_LABEL_CLEARANCE;
 
 export class HotelLabel extends SingleBadgeLabel {
   constructor(uiRoot: HTMLElement, terrain: Terrain) {
@@ -23,7 +31,7 @@ export class HotelLabel extends SingleBadgeLabel {
       priority: LABEL_PRIORITY.hotel,
       source: 'hotels',
       // Label so hoch über dem Gelände der Hotelmitte (m).
-      height: 55,
+      height: HOTEL_LABEL_HEIGHT,
     });
   }
 

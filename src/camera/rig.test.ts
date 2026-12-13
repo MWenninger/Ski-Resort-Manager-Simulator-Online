@@ -9,6 +9,9 @@ import {
   dragPanRig,
   maxDistance,
   panRig,
+  PITCH_BIAS_LIMIT,
+  PITCH_NEAR,
+  PITCH_NEAR_DISTANCE,
   pitchOf,
   screenYOf,
   smoothRig,
@@ -98,6 +101,27 @@ describe('Kamera-Gestell', () => {
     const near = pitchOf(terrain, { x: 0, z: 0, distance: MIN_DISTANCE, yaw: 0, pitchBias: 0 });
     const far = pitchOf(terrain, { x: 0, z: 0, distance: maxDistance(terrain), yaw: 0, pitchBias: 0 });
     expect(near).toBeLessThan(far);
+  });
+
+  it('Nahgrenze 30 m: unter 60 m bleibt die Neigung bei PITCH_NEAR, darüber steigt sie stetig (kein Kippen)', () => {
+    expect(MIN_DISTANCE).toBe(30);
+    const at = (distance: number): number => pitchOf(terrain, { x: 0, z: 0, distance, yaw: 0, pitchBias: 0 });
+    expect(at(MIN_DISTANCE)).toBeCloseTo(PITCH_NEAR, 9);
+    expect(at(PITCH_NEAR_DISTANCE)).toBeCloseTo(PITCH_NEAR, 9);
+    let last = at(MIN_DISTANCE);
+    for (let d = MIN_DISTANCE; d <= 2000; d *= 1.05) {
+      const pitch = at(d);
+      expect(pitch).toBeGreaterThanOrEqual(last - 1e-12);
+      expect(pitch - last).toBeLessThan(0.02);
+      last = pitch;
+    }
+  });
+
+  it('die Kamera bleibt auch bei 30 m Abstand über dem Gelände und deutlich hinter der Nahebene 4', () => {
+    for (let yaw = 0; yaw < Math.PI * 2; yaw += 0.5) {
+      const pose = cameraPose(terrain, clampRig(terrain, { x: 0, z: -300, distance: MIN_DISTANCE, yaw, pitchBias: -PITCH_BIAS_LIMIT }));
+      expect(pose.position.y).toBeGreaterThanOrEqual(terrain.heightAt(pose.position.x, pose.position.z) + MIN_CLEARANCE - 1e-6);
+    }
   });
 
   it('glättet zum Ziel hin und erreicht es', () => {

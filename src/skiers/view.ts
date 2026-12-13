@@ -18,11 +18,14 @@ import { emitBoarding } from './emit-boarding';
 import type { EmitContext } from './emit-context';
 import { emitExit } from './emit-exit';
 import { emitGuests } from './emit-guests';
+import { TerraceSeating, terraceSeatBound } from './terrace-seating';
 import { emitPistes } from './emit-pistes';
 import { emitQueues } from './emit-queues';
 import { emitRiders } from './emit-riders';
 import { emitWalkers } from './emit-walkers';
+import { meshHeightAt } from '../terrain/mesh-grid';
 import { createFigurePool, type FigureRanges } from './figures-render';
+import { FlowSeeds } from './flow-seeds';
 import { countGuests, createGuestBins } from './flow-count';
 import { advanceFlows, createFlowState } from './flow-state';
 import { createStationResolver } from './queue-station';
@@ -31,7 +34,7 @@ import { createStationResolver } from './queue-station';
 const SMOOTHING = 12;
 
 export const createSkiersView: ViewFactory = (ctx) => {
-  const { scene, game, terrain, camera } = ctx;
+  const { scene, game, terrain, camera, renderer } = ctx;
 
   const ranges: { figure: number; dot: number } = { figure: 0, dot: 0 };
   const setRanges = (quality: Parameters<typeof qualityProfile>[0]): void => {
@@ -44,9 +47,14 @@ export const createSkiersView: ViewFactory = (ctx) => {
 
   const pool = createFigurePool(scene, camera, (): FigureRanges => ranges);
   const flows = createFlowState();
+  const terrace = new TerraceSeating();
+  // Feste Werte der Strom-Figuren je Schlüssel (W1L-f), einmal statt in jedem Bild gehasht.
+  const seeds = new FlowSeeds();
   const bins = createGuestBins();
   const stationOf = createStationResolver(() => game.state.lifts);
   const hasQueueZone = (entryId: string): boolean => stationOf(entryId) !== null;
+  // Gezeichnete Bodenfläche, auf der auch das Pistenband liegt; im Fahrmodus das feine Netz der Gelände-Ansicht.
+  const ground = (x: number, z: number): number => (ctx.drive.groundHeight ? ctx.drive.groundHeight(x, z) : meshHeightAt(terrain, x, z));
 
   return {
     name: 'skiers',
@@ -60,11 +68,16 @@ export const createSkiersView: ViewFactory = (ctx) => {
       stationOf.reset();
       countGuests(state, bins, hasQueueZone);
       const bound = advanceFlows(state, terrain, flows, bins, stationOf, displayTime, seconds, smoothToward);
-      pool.begin(bound.all, bound.seated);
+      // Bildhöhe in CSS-Pixeln: `setSize(…, false)` lässt den Canvas vom Layout bestimmen, daher `clientHeight`.
+      pool.begin(bound.all, bound.seated + Math.min(state.guests.length, terraceSeatBound(state.huts)), {
+        heightPx: renderer.domElement.clientHeight || 900,
+        pixelRatio: renderer.getPixelRatio(),
+        realScale: ctx.drive?.eyeView === true,
+      });
 
       // 3 bis 6. Figuren setzen.
-      const ec: EmitContext = { put: pool.put, state, terrain, displayTime };
-      emitGuests(ec, flows, bins.flowed, hasQueueZone, Math.min(1, seconds * SMOOTHING));
+      const ec: EmitContext = { put: pool.put, near: pool.near, seeds, state, terrain, ground, displayTime, playerSeat: ctx.drive.active ? ctx.drive.telemetry.seat : null };
+      emitGuests(ec, flows, bins.flowed, hasQueueZone, Math.min(1, seconds * SMOOTHING), terrace);
       emitQueues(ec, flows);
       emitBoarding(ec, flows);
       emitExit(ec, flows);

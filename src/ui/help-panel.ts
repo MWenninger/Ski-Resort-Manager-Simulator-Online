@@ -114,6 +114,20 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    title: 'Fahren',
+    table: [
+      ['Einsteigen', 'Knopf „Fahren“ links oben (Bank, Bilanz, Pisten, Fahren): du startest an der nächsten Talstation, sonst am Parkplatz. Oder Werkzeug „Fahren“ im Bau-Menü rechts oben (Gruppe Fahren): eine Stelle im Gelände anklicken (nicht im Fels), dort geht es bergab los'],
+      ['Lenken und bremsen', '{A} und {D} lenken, {S} bremst (Pflug). Die Pfeiltasten gehen auch'],
+      ['Stöcke und Hocke', '{W} schiebt dich langsam (bis etwa 29 km/h) mit den Stöcken an, im Flachen und leicht bergauf; schneller geht {W} in die Hocke: mehr Tempo, dafür träger beim Lenken'],
+      ['Lift', 'Auf die Rampe an der Talstation fahren, dort steigt {E} ein (man wird durchs Drehkreuz gezogen); {Umschalt} gedrückt halten im Lift ist Zeitraffer'],
+      ['Zurücksetzen', '{R} setzt dich auf die Piste zurück'],
+      ['Karte', '{M} oder ein Klick auf die Minikarte öffnet die große Karte, das Spiel hält solange an. Mausrad zoomt, Ziehen verschiebt, ein Klick auf Lift oder Piste zeigt Infos. {M} oder {Escape} schließt sie; die Minikarte zoomt mit {+} und {−}'],
+      ['Pause', '{Leertaste} hält die Welt an und führt sie wieder weiter'],
+      ['Kamera', 'Maus ziehen dreht und neigt die Kamera, Mausrad ändert den Abstand. {C} wechselt in die Ich-Sicht und zurück (auch im Lift)'],
+      ['Zurück', '{Escape} führt zurück ins Bauen; um 16:30 geht es von selbst zurück. Die Welt läuft beim Fahren in Echtzeit'],
+    ],
+  },
+  {
     title: 'Speichern',
     items: [
       'Das Spiel sichert von selbst (regelmäßig, am Ende jedes Skitags und beim Schließen des Tabs). „Speichern und beenden“ legt den Stand ab und führt ins Hauptmenü.',

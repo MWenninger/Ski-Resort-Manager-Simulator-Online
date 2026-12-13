@@ -55,15 +55,27 @@ describe('Einstiegsgruppe', () => {
     }
   });
 
-  it('die Gruppe bleibt aus der Spur der Fahrzeuge in der Wende und hinter der Einstiegslinie (Seilbahnen)', () => {
+  it('der Sammelblock liegt außerhalb der Wendekurve der Fahrzeuge (Seilbahnen)', () => {
     for (const type of ['chair4', 'chair6', 'chair8', 'gondola'] as const) {
       // Ein Fahrzeug überstreicht in der Halle vor der Einstiegslinie bis zu Seilversatz + halbe Breite von der Mitte.
       const half = type === 'gondola' ? CABIN_HALF_WIDTH + 0.05 : (SEATS_PER_CARRIER[type] * SEAT_WIDTH) / 2 + 0.15;
       const swept = CABLE_OFFSET[type] + half;
       for (let seat = 0; seat < SEATS_PER_CARRIER[type]; seat++) {
+        for (let tau = 0; tau < BOARD_GATHER_END; tau += 0.01) {
+          const p = poseAt(type, tau, seat);
+          expect(Math.hypot(p.side, Math.min(0, p.along)) > swept || p.side > swept).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('der Weg zur Einstiegslinie bleibt in der Halle und endet hinter der Wende (Befund B4: die Wand lässt neben der Wendekurve keinen freien Streifen mehr)', () => {
+    for (const type of ['chair4', 'chair6', 'chair8', 'gondola'] as const) {
+      for (let seat = 0; seat < SEATS_PER_CARRIER[type]; seat++) {
         for (let tau = 0; tau < BOARD_WALK_END; tau += 0.01) {
           const p = poseAt(type, tau, seat);
-          if (p.along < LOAD_ALONG[type] - 0.01) expect(Math.hypot(p.side, Math.min(0, p.along)) > swept || p.side > swept).toBe(true);
+          expect(p.side).toBeLessThan(STATION_SPECS[type].width / 2);
+          expect(Math.abs(p.along)).toBeLessThan(STATION_SPECS[type].length / 2);
         }
       }
     }

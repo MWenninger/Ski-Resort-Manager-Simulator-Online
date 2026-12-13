@@ -12,7 +12,7 @@ import type { Terrain } from '../core/terrain';
 import type { DisplayClock } from './display-clock';
 
 /** Bau-Werkzeuge. Die Werkzeugleiste (src/ui/) wählt, die Bau-Werkzeuge (src/camera/) führen aus. */
-export type ToolId = 'none' | 'lift' | 'piste' | 'edit' | 'hut' | 'garage' | 'hotel' | 'terraform' | 'land' | 'info' | 'demolish';
+export type ToolId = 'none' | 'lift' | 'piste' | 'edit' | 'hut' | 'garage' | 'hotel' | 'terraform' | 'land' | 'info' | 'demolish' | 'drive';
 
 /**
  * Kürzel für die Werkzeuge (event.code). Nur die vier Werkzeuge der unteren Leiste haben eine Taste; alle übrigen (Hütte, Garage, Gelände, Abreißen und künftige) liegen im Bau-Menü rechts oben.
@@ -202,13 +202,21 @@ export class ToolState {
  */
 export class ProfileMode {
   private on = false;
+  private locked = false;
   private readonly listeners = new Set<(on: boolean) => void>();
 
   get active(): boolean {
     return this.on;
   }
 
+  /** Gesperrt (Fahrmodus): der Modus geht sofort aus und lässt sich nicht einschalten, bis die Sperre fällt. */
+  setLocked(locked: boolean): void {
+    this.locked = locked;
+    if (locked) this.set(false);
+  }
+
   set(on: boolean): void {
+    if (on && this.locked) return;
     if (on === this.on) return;
     this.on = on;
     for (const listener of [...this.listeners]) listener(on);
@@ -222,6 +230,248 @@ export class ProfileMode {
   onChange(listener: (on: boolean) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+}
+
+/** Startpunkt des Fahrmodus: Position, Blickrichtung (Winkel in der x-z-Ebene, 0 = +x, π/2 = +z). */
+export interface DriveStart {
+  readonly x: number;
+  readonly z: number;
+  readonly heading: number;
+}
+
+/** Untergrund des Fahrers (für Ton und Staub). */
+export type DriveSurface = 'piste' | 'powder' | 'rock' | 'air' | 'lift';
+
+/** Messwerte des Fahrers, die die Fahr-Ansicht je Bild setzt und Ton und Anzeigen lesen (nur Darstellung). */
+export interface DriveTelemetry {
+  /** Tempo in m/s. */
+  readonly speed: number;
+  readonly grounded: boolean;
+  readonly braking: boolean;
+  readonly surface: DriveSurface;
+  /** Position des Fahrers (null = nicht im Fahrmodus): die Gelände-Ansicht richtet das feine Netz danach aus. */
+  readonly x: number | null;
+  readonly z: number | null;
+  /** Sitzplatz des Fahrers im Sessel (nur während Warten/Einsteigen/Mitfahren im Sessel), sonst fehlend/null: die Gäste-Ansicht lässt ihn aus. */
+  readonly seat?: DriveSeat | null;
+}
+
+/** Belegter Sitz: Lift, Fahrzeug (Nummer wie in `carrierPosition`) und Platz im Fahrzeug (0 = links, wie `emitRiders`). */
+export interface DriveSeat {
+  readonly liftId: string;
+  readonly carrier: number;
+  readonly seat: number;
+}
+
+export const DRIVE_TELEMETRY_IDLE: DriveTelemetry = { speed: 0, grounded: true, braking: false, surface: 'piste', x: null, z: null };
+
+/** Kleine Meldung im Fahr-HUD (nur Text; Stufen wie bei den HUD-Warnungen: warn = Hinweis, bad = dringend). */
+export interface DriveNotice {
+  readonly text: string;
+  readonly level: 'warn' | 'bad';
+}
+
+/**
+ * Weitwinkel-Linse der Ich-Sicht (Panini, `render/lens-model.ts`): die Fahr-Ansicht setzt sie je Bild, die Sitzung reicht sie
+ * an den Bildweg weiter. `horizontalDeg` = waagerechtes Sichtfeld, mit dem die Szene gerade gezeichnet wird; `strength` = d.
+ */
+export interface DriveLens {
+  readonly horizontalDeg: number;
+  readonly strength: number;
+}
+
+/** Zeitraffer der ganzen Welt beim Liftfahren (Fahrmodus); sonst 1 (Echtzeit). */
+export const DRIVE_BOOST_FAST = 20;
+
+/**
+ * Fahrmodus: der Spieler fährt selbst Ski. Reine Darstellung, nicht Teil des Spielstands.
+ * Solange er aktiv ist, läuft die Welt in Echtzeit (die Sitzung rechnet mit `boost` statt `state.speed`), die Kamera- und
+ * Werkzeug-Eingabe schweigt. Die Sitzung stellt Zeit und Anzeigeuhr danach, die Fahr-Ansicht (`src/rider/`) setzt und liest ihn.
+ */
+/** Rechteck in Weltkoordinaten (m), in dem sich die gezeichnete Bodenfläche geändert hat. */
+export interface GroundRegion {
+  readonly x0: number;
+  readonly z0: number;
+  readonly x1: number;
+  readonly z1: number;
+}
+
+export class DriveMode {
+  private on = false;
+  private startPoint: DriveStart | null = null;
+  private isPaused = false;
+  private boostFactor = 1;
+  private data: DriveTelemetry = DRIVE_TELEMETRY_IDLE;
+  private groundFn: ((x: number, z: number) => number) | null = null;
+  private noticeList: readonly DriveNotice[] = [];
+  private lensValue: DriveLens | null = null;
+  private eyes = false;
+  private readonly listeners = new Set<(active: boolean) => void>();
+  private readonly groundListeners = new Set<(regions: readonly GroundRegion[]) => void>();
+
+  get active(): boolean {
+    return this.on;
+  }
+
+  /** Startpunkt des laufenden Fahrmodus (null = die Ansicht wählt selbst, z. B. die nächste Talstation). */
+  get start(): DriveStart | null {
+    return this.startPoint;
+  }
+
+  /** Pause im Fahrmodus (Leertaste): Welt und Fahrer stehen, unabhängig vom Spieltempo. */
+  get paused(): boolean {
+    return this.isPaused;
+  }
+
+  /** Zeitfaktor der Welt im Fahrmodus: 1 = Echtzeit, `DRIVE_BOOST_FAST` = Zeitraffer im Lift. */
+  get boost(): number {
+    return this.boostFactor;
+  }
+
+  enter(start: DriveStart | null = null): void {
+    this.startPoint = start;
+    this.isPaused = false;
+    this.boostFactor = 1;
+    if (this.on) {
+      this.notify();
+      return;
+    }
+    this.on = true;
+    this.notify();
+  }
+
+  exit(): void {
+    if (!this.on) return;
+    this.on = false;
+    this.startPoint = null;
+    this.isPaused = false;
+    this.boostFactor = 1;
+    this.data = DRIVE_TELEMETRY_IDLE;
+    this.noticeList = [];
+    this.lensValue = null;
+    this.eyes = false;
+    this.notify();
+  }
+
+  /** Linse der Ich-Sicht (null = keine, rechtwinklig wie sonst); gilt nur, solange der Fahrmodus läuft. */
+  get lens(): DriveLens | null {
+    return this.on ? this.lensValue : null;
+  }
+
+  setLens(lens: DriveLens | null): void {
+    this.lensValue = lens;
+  }
+
+  /**
+   * Schaut man gerade durch die Augen des Fahrers (Ich-Sicht, nicht im Sturz)? Dann zeichnen Gäste und Liftfahrzeuge in echter Größe
+   * (keine optische Vergrößerung der Strategieansicht, `render/scale-by-distance.ts`) und ferne Gäste als kleinere Punkte.
+   */
+  get eyeView(): boolean {
+    return this.on && this.eyes;
+  }
+
+  setEyeView(on: boolean): void {
+    this.eyes = on;
+  }
+
+  togglePause(): void {
+    this.isPaused = !this.isPaused;
+  }
+
+  setBoost(boost: number): void {
+    this.boostFactor = boost;
+  }
+
+  /** Messwerte des Fahrers (setzt die Fahr-Ansicht je Bild; außerhalb des Fahrmodus Ruhewerte). */
+  get telemetry(): DriveTelemetry {
+    return this.data;
+  }
+
+  setTelemetry(telemetry: DriveTelemetry): void {
+    this.data = telemetry;
+  }
+
+  /**
+   * Höhe der gerade GEZEICHNETEN Bodenfläche (feines 10-m-Netz um den Fahrer, sonst das 20-m-Netz). Die Gelände-Ansicht setzt sie,
+   * die Fahrphysik fährt darauf, damit Zeichnung und Physik gemeinsam wechseln. Null = nicht gesetzt.
+   */
+  get groundHeight(): ((x: number, z: number) => number) | null {
+    return this.groundFn;
+  }
+
+  setGroundHeight(fn: ((x: number, z: number) => number) | null): void {
+    this.groundFn = fn;
+  }
+
+  /**
+   * Die gezeichnete Bodenfläche hat sich in den Rechtecken geändert (Fein-Bereich gewechselt). Die Gelände-Ansicht meldet es
+   * synchron beim Umschalten der Kacheln; Auflagen auf dem Boden (Pistenband, Gäste) setzen dort ihre Höhen neu.
+   */
+  groundChanged(regions: readonly GroundRegion[]): void {
+    for (const listener of [...this.groundListeners]) listener(regions);
+  }
+
+  /** Hört auf `groundChanged`; Rückgabe meldet ab. */
+  onGroundChange(listener: (regions: readonly GroundRegion[]) => void): () => void {
+    this.groundListeners.add(listener);
+    return () => this.groundListeners.delete(listener);
+  }
+
+  /** Warnungen fürs Fahr-HUD (setzt die Sitzung im Takt, weil `ui/` von `rider/` nicht importiert werden darf; nach dem Ausstieg leer). */
+  get notices(): readonly DriveNotice[] {
+    return this.noticeList;
+  }
+
+  setNotices(notices: readonly DriveNotice[]): void {
+    this.noticeList = notices;
+  }
+
+  /** Rückgabe meldet den Zuhörer wieder ab; er hört auf Ein- und Ausstieg (auch auf einen neuen Startpunkt). */
+  onChange(listener: (active: boolean) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener(this.on);
+  }
+}
+
+/** Ziel-Gestell der Bau-Kamera (gleiche Felder wie `RigState` in `src/camera/rig.ts`; der Vertrag darf `camera/` nicht importieren). */
+export interface CameraGoal {
+  /** Zielpunkt waagerecht (die Höhe ergibt sich aus dem Gelände). */
+  readonly x: number;
+  readonly z: number;
+  /** Abstand Kamera–Ziel in Metern. */
+  readonly distance: number;
+  /** Drehung um die Hochachse in Radiant (0 = Blick von +z nach −z). */
+  readonly yaw: number;
+  /** Zusatzneigung auf die vom Zoom abhängige Grundneigung in Radiant. */
+  readonly pitchBias: number;
+}
+
+/**
+ * Entwicklungs-Schnittstelle zur Bau-Kamera (nur Entwicklungsserver): die Kamera meldet beim Aufbau
+ * eine Funktion an, die das Gestell sofort (ohne Gleiten) auf `goal` setzt; die Shell (`app/dev-hooks.ts`) ruft sie über `jump`.
+ * Im Produktions-Build meldet sich niemand an, `jump` ist dann wirkungslos. Reine Darstellung, nicht Teil des Spielstands.
+ */
+export class CameraJump {
+  private handler: ((goal: CameraGoal) => void) | null = null;
+
+  /** Rückgabe meldet den Handler wieder ab. */
+  register(handler: (goal: CameraGoal) => void): () => void {
+    this.handler = handler;
+    return () => {
+      if (this.handler === handler) this.handler = null;
+    };
+  }
+
+  /** Setzt die Kamera auf `goal`; false, wenn keine Kamera angemeldet ist. */
+  jump(goal: CameraGoal): boolean {
+    if (!this.handler) return false;
+    this.handler(goal);
+    return true;
   }
 }
 
@@ -253,6 +503,10 @@ export interface ViewContext {
   readonly tools: ToolState;
   /** Höhenprofil-Modus an/aus (Taste H). */
   readonly profile: ProfileMode;
+  /** Fahrmodus (selbst Ski fahren): Zustand, Startpunkt, Pause und Zeitfaktor; die Sitzung stellt die Zeit danach. */
+  readonly drive: DriveMode;
+  /** Entwicklungs-Schnittstelle: Bau-Kamera sofort auf ein Gestell setzen (nur Entwicklungsserver). */
+  readonly cameraJump: CameraJump;
   /**
    * Anzeigeuhr für rein darstellende Bewegung (Sessel, Figuren), entkoppelt vom Spieltempo.
    * Die Sitzung stellt sie einmal pro Bild weiter, die Darstellungs-Module lesen nur `display.time`.

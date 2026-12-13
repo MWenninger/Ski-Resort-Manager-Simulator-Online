@@ -3,18 +3,22 @@ import { describe, expect, it } from 'vitest';
 import {
   CABLE_OFFSET,
   LOAD_ALONG,
+  LOAD_LEAD,
   loadingSeatOffsets,
+  QUEUE_DRAG_ROW_START,
   QUEUE_LANE_WIDTH,
   QUEUE_SPACING,
-  QUEUE_STAIR_EXTRA_RISE,
-  QUEUE_STAIR_SLOPE,
-  QUEUE_STAIR_WIDTH,
-  QUEUE_ZONE_SPECS,
+  QUEUE_RAMP_MIN_RUN,
+  QUEUE_RAMP_RUN_PER_RISE,
+  QUEUE_LANDING_DEPTH,
+  QUEUE_LANDING_WALL_GAP,
+  QUEUE_GATE_WIDTH,
+  QUEUE_ROW_LENGTH,
+  queueAccessBounds,
   queueEntry,
   queueHeight,
-  queueLaneAlong,
   queuePointAt,
-  queueRailAlong,
+  queueRampParts,
   queueSlot,
   queueSlotCount,
   queueZoneBounds,
@@ -24,6 +28,7 @@ import {
   SEATS_PER_CARRIER,
   STATION_SPECS,
   stationFrame,
+  techRoomRect,
   toWorld,
   toWorldDir,
 } from './station-layout';
@@ -33,26 +38,20 @@ const ALL_TYPES: readonly LiftType[] = ['drag', 'chair4', 'chair6', 'chair8', 'g
 const CABLE_TYPES: readonly LiftType[] = ['chair4', 'chair6', 'chair8', 'gondola'];
 
 describe('Anstell-Zone: Maße', () => {
-  it('Gassen laut Plan (Schlepplift 2, 4er 3, 6er 4, 8er 5, Gondel 5)', () => {
-    expect(QUEUE_ZONE_SPECS.drag).toMatchObject({ lanes: 2 });
-    expect(QUEUE_ZONE_SPECS.chair4).toMatchObject({ lanes: 3 });
-    expect(QUEUE_ZONE_SPECS.chair6).toMatchObject({ lanes: 4 });
-    expect(QUEUE_ZONE_SPECS.chair8).toMatchObject({ lanes: 5 });
-    expect(QUEUE_ZONE_SPECS.gondola).toMatchObject({ lanes: 5 });
-  });
-
-  it('Gassenlänge = Stationsbreite − 2 m (Schlepplift 6,4 m)', () => {
+  it('ohne Gassen: gerade Reihe von 12 m, Breite 1 m, Abstand der Wartenden 0,8 m (inzwischen, Maßstab 1,8 m)', () => {
+    expect(QUEUE_ROW_LENGTH).toBe(12);
+    expect(QUEUE_LANE_WIDTH).toBe(1);
+    expect(QUEUE_SPACING).toBe(0.8);
     for (const type of ALL_TYPES) {
-      const spec = QUEUE_ZONE_SPECS[type];
-      if (type !== 'drag') expect(spec.laneLength).toBe(STATION_SPECS[type].width - 2);
+      const layout = queueZoneLayout(type, 'bottom');
+      expect(layout.rowEndSide - layout.columnSide).toBe(QUEUE_ROW_LENGTH);
     }
-    expect(QUEUE_LANE_WIDTH).toBe(1.8);
-    expect(QUEUE_SPACING).toBe(1.6);
+    expect(queueZoneLayout('drag', 'bottom').columnSide).toBeCloseTo(CABLE_OFFSET.drag + QUEUE_DRAG_ROW_START, 9);
   });
 
-  it('Einstiegslinie liegt CABLE_OFFSET + 1 m vor der Stationsmitte; Gruppe sitzt um den Bergfahrt-Strang', () => {
+  it('Einstiegslinie liegt CABLE_OFFSET + LOAD_LEAD vor der Stationsmitte; Gruppe sitzt um den Bergfahrt-Strang', () => {
     for (const type of ALL_TYPES) {
-      expect(LOAD_ALONG[type]).toBeCloseTo(CABLE_OFFSET[type] + 1, 9);
+      expect(LOAD_ALONG[type]).toBeCloseTo(CABLE_OFFSET[type] + LOAD_LEAD, 9);
       const offsets = loadingSeatOffsets(type);
       expect(offsets).toHaveLength(SEATS_PER_CARRIER[type]);
       const mean = offsets.reduce((a, b) => a + b, 0) / offsets.length;
@@ -63,14 +62,14 @@ describe('Anstell-Zone: Maße', () => {
 });
 
 describe('Anstell-Zone: Weg', () => {
-  it('Pfadlänge ≥ Plätze · 1,6 m für alle Typen, Tal- und Mittelstation', () => {
+  it('Plätze: die Reihe (15 und mehr) plus Rampe und Deck, für alle Typen, Tal- und Mittelstation', () => {
     for (const type of ALL_TYPES) {
       for (const which of type === 'drag' ? (['bottom'] as const) : (['bottom', 'middle'] as const)) {
         const path = queueZonePath(type, which);
-        const spec = QUEUE_ZONE_SPECS[type];
-        const lanesSlots = spec.lanes * Math.floor(spec.laneLength / QUEUE_SPACING + 1e-9);
-        expect(path.length).toBeGreaterThanOrEqual(lanesSlots * QUEUE_SPACING);
-        expect(queueSlotCount(path)).toBeGreaterThanOrEqual(lanesSlots);
+        expect(path.length).toBeGreaterThanOrEqual(QUEUE_ROW_LENGTH);
+        expect(queueSlotCount(path)).toBeGreaterThanOrEqual(Math.floor(QUEUE_ROW_LENGTH / QUEUE_SPACING) + 1);
+        // Alle Punkte liegen auf der Spur des Drehkreuzes (gerade Reihe quer zur Wand), außer der Wartelinie.
+        for (const p of path.points.slice(0, -1)) expect(p.along).toBeCloseTo(path.layout.gateAlong, 9);
       }
     }
   });
@@ -86,14 +85,14 @@ describe('Anstell-Zone: Weg', () => {
       const far = queueSlot(path, 100000);
       expect(far.side).toBeCloseTo(entry.side, 9);
       expect(far.along).toBeCloseTo(entry.along, 9);
-      // Der Abstand benachbarter Plätze auf gerader Strecke ist 1,6 m.
+      // Der Abstand benachbarter Plätze auf gerader Strecke ist QUEUE_SPACING.
       const a = queuePointAt(path, path.length - 0.5);
       const b = queuePointAt(path, path.length - 0.5 - QUEUE_SPACING);
       expect(Math.hypot(a.side - b.side, a.along - b.along)).toBeCloseTo(QUEUE_SPACING, 6);
     }
   });
 
-  it('Plätze in Gassen, Gehweg und Treppe liegen außerhalb des Gebäudes; auf dem Deck nur innerhalb der Halle hinter der Wand', () => {
+  it('Plätze in Reihe und Rampe liegen außerhalb des Gebäudes; auf dem Deck nur innerhalb der Halle hinter der Wand', () => {
     for (const type of ALL_TYPES) {
       const spec = STATION_SPECS[type];
       const path = queueZonePath(type, 'bottom');
@@ -115,58 +114,68 @@ describe('Anstell-Zone: Weg', () => {
     }
   });
 
-  it('Zone ragt seitlich nicht über ±Stationsbreite/2 + 4,5 m hinaus (Talstation)', () => {
-    // Inzwischen zwei Treppenläufe mit Kehre nebeneinander längs der Wand (vorher ein Lauf, +3 m): Wand + 0,7 m bis
-    // Außenkante des äußeren Laufs 4,2 m, mit dem Rand der Gehenden (halbe Gassenbreite) 4,3 m.
+  it('Zone: Reihe quer nach außen rechts der Station, nicht hinter der Station (Talstation)', () => {
     for (const type of ALL_TYPES) {
       const b = queueZoneBounds(type, 'bottom');
-      const limit = STATION_SPECS[type].width / 2 + 4.5;
-      expect(b.side0).toBeGreaterThanOrEqual(-limit);
-      expect(b.side1).toBeLessThanOrEqual(limit);
-      // Die Zone liegt hinter der Station (außer Treppe, Podest und Wartelinie vorn).
-      expect(b.along0).toBeLessThan(-STATION_SPECS[type].length / 2);
-    }
-  });
-
-  it('Tiefe der Zone: 1 m hinter der Rückwand, Gassen je 1,8 m (äußerste Geländerlinie)', () => {
-    for (const type of ALL_TYPES) {
       const layout = queueZoneLayout(type, 'bottom');
-      expect(layout.rearAlong).toBeCloseTo(-(STATION_SPECS[type].length / 2 + 1), 9);
-      expect(queueRailAlong(layout, layout.lanes)).toBeCloseTo(layout.rearAlong - layout.lanes * QUEUE_LANE_WIDTH, 9);
-      expect(queueLaneAlong(layout, 0)).toBeCloseTo(layout.rearAlong - QUEUE_LANE_WIDTH / 2, 9);
+      expect(b.side1).toBeCloseTo(layout.rowEndSide, 9);
+      expect(b.side1).toBeLessThanOrEqual(STATION_SPECS[type].width / 2 + 5 + QUEUE_ROW_LENGTH);
+      // Keine Gassen mehr hinter der Rückwand: die Zone liegt neben der Halle.
+      if (type !== 'drag') expect(b.along0).toBeGreaterThan(-STATION_SPECS[type].length / 2);
     }
   });
 
-  it('Treppe: Weg steigt von 0 (Boden) auf 1 (Deck), Seilbahnen haben Treppe und Deck, der Schlepplift nur Gehweg', () => {
+  it('Rampe: Weg steigt von 0 (Boden) auf 1 (Deck), Seilbahnen haben Rampe und Deck, der Schlepplift nur Gehweg', () => {
     for (const type of ALL_TYPES) {
       const path = queueZonePath(type, 'bottom');
       const kinds = path.sections.map((s) => s.kind);
       if (type === 'drag') {
-        expect(kinds).toEqual(['lane', 'walk']);
+        expect(kinds).toEqual(['lane']);
         expect(path.points.every((p) => p.rise === 0)).toBe(true);
         continue;
       }
-      expect(kinds).toEqual(['lane', 'walk', 'stair', 'deck']);
-      const stair = path.sections[2]!;
-      expect(queuePointAt(path, stair.from).rise).toBeCloseTo(0, 9);
-      expect(queuePointAt(path, stair.to).rise).toBeCloseTo(1, 9);
+      // Der Abschnitt heißt aus der Treppenzeit weiter `stair` (rider/lift-ride.ts liest ihn), meint aber die Rampe.
+      expect(kinds).toEqual(['lane', 'stair', 'deck']);
+      const ramp = path.sections[1]!;
+      expect(queuePointAt(path, ramp.from).rise).toBeCloseTo(0, 9);
+      expect(queuePointAt(path, ramp.to).rise).toBeCloseTo(1, 9);
       expect(queuePointAt(path, path.length).rise).toBe(1);
-      // Zwei Läufe mit Kehre, zusammen für Deck + 1 m bei Steigung 0,7 ausgelegt (Deck 7,4 bzw. 9,7 m), parallel zur Wand:
-      // Weg auf der Treppe (mit Wendepodest) mindestens (Deck + 1) / 0,7, alle Punkte der Treppe innerhalb der Stationslänge.
-      const run = stair.to - stair.from;
-      expect(run).toBeGreaterThanOrEqual((STATION_SPECS[type].deck + QUEUE_STAIR_EXTRA_RISE) / QUEUE_STAIR_SLOPE - 1e-9);
+      // Eine gerade Rampe ohne Stufen und Kehre, Länge 1:8 (mindestens `QUEUE_RAMP_MIN_RUN`), aufs Deck von 0,35 m.
       const layout = path.layout;
-      for (let d = stair.from; d <= stair.to; d += 0.25) {
+      const run = ramp.to - ramp.from;
+      expect(run).toBeCloseTo(layout.rampRun, 9);
+      expect(run).toBeGreaterThanOrEqual(QUEUE_RAMP_MIN_RUN - 1e-9);
+      expect(run).toBeGreaterThanOrEqual(STATION_SPECS[type].deck * QUEUE_RAMP_RUN_PER_RISE - 1e-9);
+      expect(run).toBeLessThan(4);
+      // Man fährt nur seitlich hinauf: auf der ganzen Rampe bleibt `along` gleich (Spur des Drehkreuzes), nur `side` ändert sich,
+      // und zwar von außen (Fuß, `columnSide`) zur Wand hin (kleiner werdend).
+      let lastSide = Infinity;
+      for (let d = ramp.from; d <= ramp.to; d += 0.25) {
         const p = queuePointAt(path, d);
-        expect(Math.abs(p.along)).toBeLessThan(STATION_SPECS[type].length / 2);
-        expect(p.side).toBeGreaterThanOrEqual(layout.columnSide - 1e-9);
-        expect(p.side).toBeLessThanOrEqual(layout.outerSide + 1e-9);
+        expect(p.along).toBeCloseTo(layout.gateAlong, 9);
+        expect(p.headingAlong).toBeCloseTo(0, 9);
+        expect(p.headingSide).toBeCloseTo(-1, 9);
+        expect(p.side).toBeLessThanOrEqual(lastSide + 1e-9);
+        lastSide = p.side;
       }
-      // Erster Lauf außen nach vorn (bergauf), zweiter innen zurück bis zum Ende der Wandöffnung.
-      expect(layout.turnAlong).toBeGreaterThan(layout.stairTopAlong);
-      expect(layout.stairTopAlong).toBeCloseTo(layout.opening[1], 9);
-      expect(layout.turnRise).toBeGreaterThan(0);
-      expect(layout.turnRise).toBeLessThan(1);
+      expect(queuePointAt(path, ramp.from).side).toBeCloseTo(layout.columnSide, 9);
+      expect(queuePointAt(path, ramp.to).side).toBeCloseTo(layout.rampTopSide, 9);
+      // Fuß außen: Rampenfuß = Anfang der Reihe, oben das Podest vor der Wand (Wandmitte + Abstand + Tiefe), dazwischen `rampRun`.
+      const half = STATION_SPECS[type].width / 2;
+      expect(layout.rampTopSide).toBeCloseTo(half + QUEUE_LANDING_WALL_GAP + QUEUE_LANDING_DEPTH, 9);
+      expect(layout.columnSide - layout.rampTopSide).toBeCloseTo(layout.rampRun, 9);
+      expect(layout.columnSide).toBeGreaterThan(half);
+      // Rampe und Podest liegen über der Wandöffnung (Breite wie die Öffnung), Öffnung ganz in der Halle.
+      const parts = queueRampParts(layout)!;
+      expect(parts.ramp.along0).toBe(layout.opening[0]);
+      expect(parts.ramp.along1).toBe(layout.opening[1]);
+      expect(parts.ramp.along1 - parts.ramp.along0).toBeCloseTo(QUEUE_GATE_WIDTH, 9);
+      expect(parts.landing.along0).toBe(layout.opening[0]);
+      expect(parts.landing.along1).toBe(layout.opening[1]);
+      expect(parts.landing.side1).toBe(parts.ramp.side0);
+      expect(layout.opening[0]).toBeGreaterThan(-STATION_SPECS[type].length / 2);
+      expect(layout.gateAlong).toBeGreaterThanOrEqual(layout.opening[0]);
+      expect(layout.gateAlong).toBeLessThanOrEqual(layout.opening[1]);
       // Höhe: Boden + (Deck − Boden) · rise.
       expect(queueHeight(0, 10, 14.5)).toBe(10);
       expect(queueHeight(1, 10, 14.5)).toBe(14.5);
@@ -174,34 +183,32 @@ describe('Anstell-Zone: Weg', () => {
     }
   });
 
-  it('Eingang liegt so, dass die letzte Gasse rechts endet (gerade Gassenzahl: Eingang rechts)', () => {
-    expect(queueZoneLayout('chair4', 'bottom').entryEnd).toBe(-1);
-    expect(queueZoneLayout('chair6', 'bottom').entryEnd).toBe(1);
-    for (const type of ALL_TYPES) {
-      const path = queueZonePath(type, 'bottom');
-      const layout = queueZoneLayout(type, 'bottom');
-      // Der Weg läuft nach der letzten Gasse an der rechten Seite weiter (Gehweg außen zum Fuß des ersten Treppenlaufs).
-      const laneEnd = path.sections[0]!.to;
-      expect(queuePointAt(path, laneEnd).side).toBeGreaterThan(0);
-      if (type !== 'drag') expect(queuePointAt(path, path.sections[1]!.to).side).toBeCloseTo(layout.outerSide, 9);
+  it('Rampe und Podest stoßen nicht an den Technikraum; Zugangsrechteck = Podest + Rampe (Tal- und Mittelstation)', () => {
+    const overlap = (a: { side0: number; side1: number; along0: number; along1: number }, b: { side0: number; side1: number; along0: number; along1: number }): boolean =>
+      a.side0 < b.side1 && b.side0 < a.side1 && a.along0 < b.along1 && b.along0 < a.along1;
+    for (const type of CABLE_TYPES) {
+      for (const which of ['bottom', 'middle'] as const) {
+        const layout = queueZoneLayout(type, which);
+        const parts = queueRampParts(layout)!;
+        const room = techRoomRect(type)!;
+        expect(overlap(parts.ramp, room)).toBe(false);
+        expect(overlap(parts.landing, room)).toBe(false);
+        const access = queueAccessBounds(type, which)!;
+        expect(access.side0).toBeCloseTo(parts.landing.side0, 9);
+        expect(access.side1).toBeCloseTo(layout.columnSide, 9);
+        expect(access.along0).toBeCloseTo(layout.opening[0], 9);
+        expect(access.along1).toBeCloseTo(layout.opening[1], 9);
+      }
     }
+    expect(queueAccessBounds('drag', 'bottom')).toBeNull();
   });
 
-  it('Mittelstation: die Zone steht rechts neben der Treppe, Gassen wie bei der Talstation', () => {
+  it('Mittelstation: wie die Talstation aufgebaut (nicht gespiegelt)', () => {
     for (const type of CABLE_TYPES) {
       const bottom = queueZonePath(type, 'bottom');
       const middle = queueZonePath(type, 'middle');
-      // Die gespiegelten Gassen stehen eine Gassenbreite neben dem äußeren Lauf (Spiegelachse `mirrorSide`), daher ist der Weg
-      // zum Treppenfuß etwas kürzer als an der Talstation.
-      expect(Math.abs(middle.length - bottom.length)).toBeLessThan(3);
-      const layout = queueZoneLayout(type, 'middle');
-      expect(layout.mirrored).toBe(true);
-      // Alle Punkte der Gassen und des Weges zur Treppe liegen rechts der Treppenspalte (oder auf ihr).
-      for (const p of middle.points.slice(0, 2 * layout.lanes + 2)) expect(p.side).toBeGreaterThanOrEqual(layout.columnSide - 1e-9);
-      // Die Gassen (ohne den Gehweg) liegen rechts neben dem äußeren Lauf, mit Abstand.
-      for (const p of middle.points.slice(0, 2 * layout.lanes + 1)) expect(p.side).toBeGreaterThan(layout.outerSide + QUEUE_STAIR_WIDTH / 2 + 0.5);
-      const b = queueZoneBounds(type, 'middle');
-      expect(b.side1).toBeGreaterThan(STATION_SPECS[type].width / 2 + 3);
+      expect(middle.points).toEqual(bottom.points);
+      expect(middle.length).toBeCloseTo(bottom.length, 9);
     }
   });
 });

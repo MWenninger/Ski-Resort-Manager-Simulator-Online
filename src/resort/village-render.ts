@@ -70,6 +70,7 @@ export class VillageView {
     // Nach oben zeigende Dreiecke (Blick von +y), ohne Normalen (unbeleuchtetes Material).
     const geometry = terrainGridGeometry([zone], CELL, this.terrain, LIFT, { shaded: false });
     this.ground = new THREE.Mesh(geometry, this.material);
+    this.ground.name = 'village-ground';
     this.ground.renderOrder = 2;
     this.ground.frustumCulled = false;
     this.parent.add(this.ground);
@@ -85,6 +86,7 @@ export class VillageView {
     for (let j = nz - 1; j >= 0; j--) point(zone.x0, zone.z0 + ((zone.z1 - zone.z0) * j) / nz);
     const lineGeometry = new THREE.BufferGeometry().setFromPoints(edge);
     this.outline = new THREE.Line(lineGeometry, this.lineMaterial);
+    this.outline.name = 'village-outline';
     this.outline.computeLineDistances();
     this.outline.renderOrder = 3;
     this.outline.frustumCulled = false;

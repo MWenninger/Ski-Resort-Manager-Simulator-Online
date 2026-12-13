@@ -14,7 +14,7 @@ const MIDDLE_SECTION_SUFFIX = ':middle';
  */
 const DESCENT_SUFFIX = ':down';
 
-/** Lifttypen mit Talfahrt (nur Gondeln; Sessel ließen sich hier ergänzen). */
+/** Lifttypen mit Talfahrt (Entscheidung: nur Gondeln; Sessel ließen sich hier ergänzen). */
 export const DESCENT_LIFT_TYPES: readonly LiftType[] = ['gondola'];
 
 /** Id des Abschnitts ab der Mittelstation zur Lift-Id. */

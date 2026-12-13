@@ -1,0 +1,167 @@
+/* Karten im Fahrmodus (src/rider/map-render.ts): Minikarte unten rechts über dem Bild (das Mausrad darüber zoomt die Karte,
+   ein Klick öffnet die große Karte) und die große Karte als Overlay mit Kopfzeile, Zeichenfläche und Info-Kasten. */
+
+.session-ui > .rider-map-mini {
+  position: absolute;
+  right: var(--sp-3);
+  bottom: var(--sp-3);
+  z-index: var(--z-hud);
+  overflow: hidden;
+  border: 2px solid var(--c-surface-solid);
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-1);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.rider-map-mini[hidden] {
+  display: none;
+}
+
+.rider-map-mini-canvas {
+  display: block;
+}
+
+/* ===== Große Karte ===== */
+/* Abdunklung über das ganze Bild; die Zeigerereignisse enden hier und erreichen die 3D-Fläche nicht. */
+.session-ui > .rider-map-full {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-panel);
+  display: flex;
+  padding: var(--sp-5);
+  background: var(--c-backdrop);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.rider-map-full[hidden] {
+  display: none;
+}
+
+.rider-map-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--c-surface-solid);
+  box-shadow: var(--shadow-2);
+  color: var(--c-ink);
+}
+
+.rider-map-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--c-line);
+}
+
+.rider-map-title {
+  margin-right: auto;
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+
+.rider-map-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-ink-muted);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rider-map-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--c-page);
+}
+
+.rider-map-full-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* Info-Kasten: nur Anzeige, oben links auf der Karte */
+.rider-map-info {
+  position: absolute;
+  top: var(--sp-3);
+  left: var(--sp-3);
+  width: 300px;
+  max-width: calc(100% - var(--sp-3) * 2);
+  box-sizing: border-box;
+  padding: var(--sp-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-1);
+  user-select: text;
+}
+
+.rider-map-info[hidden] {
+  display: none;
+}
+
+.rider-map-info-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.rider-map-info-title {
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+
+.rider-map-info-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0;
+  border-top: 1px solid var(--c-line);
+  font-size: var(--fs-sm);
+}
+
+.rider-map-info-label {
+  color: var(--c-ink-muted);
+}
+
+.rider-map-info-value {
+  text-align: right;
+  font-weight: 600;
+}
+
+.rider-map-info-row.is-good .rider-map-info-value {
+  color: var(--c-positive);
+}
+
+.rider-map-info-row.is-warn .rider-map-info-value {
+  color: var(--c-caution);
+}
+
+.rider-map-info-row.is-bad .rider-map-info-value {
+  color: var(--c-negative);
+}
+
+@media (max-width: 900px) {
+  .rider-map-hint {
+    display: none;
+  }
+
+  .session-ui > .rider-map-full {
+    padding: var(--sp-2);
+  }
+}

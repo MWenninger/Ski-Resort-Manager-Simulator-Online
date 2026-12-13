@@ -13,6 +13,9 @@ export function parkingLabelText(parking: Pick<ParkingLot, 'capacity'>, guestCou
   return `Parkplatz ${Math.min(parkedCars(guestCount), parking.capacity)}/${parking.capacity}`;
 }
 
+/** Label so hoch über dem Gelände der Parkplatzmitte (m): knapp über den Laternen (8 m), Autos sind ≈ 1,5 m hoch. */
+export const PARKING_LABEL_HEIGHT = 10;
+
 export class ParkingLabel extends SingleBadgeLabel {
   constructor(uiRoot: HTMLElement, terrain: Terrain) {
     super(uiRoot, terrain, {
@@ -23,7 +26,7 @@ export class ParkingLabel extends SingleBadgeLabel {
       priority: LABEL_PRIORITY.parking,
       source: 'parking',
       // Label so hoch über dem Gelände der Parkplatzmitte (m).
-      height: 12,
+      height: PARKING_LABEL_HEIGHT,
     });
   }
 

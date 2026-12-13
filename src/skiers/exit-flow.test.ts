@@ -8,7 +8,6 @@ import {
   STATION_SPECS,
   EXIT_RAMP_RUN_PER_RISE,
   exitLaneAlong,
-  exitLaneSide,
   exitRampLayout,
 } from '../core/station-layout';
 import type { LiftType } from '../core/state';
@@ -54,9 +53,9 @@ describe('Ausstieg: Ablauf der Figuren', () => {
         }
         expect(start.rise).toBe(type === 'drag' ? 0 : 1);
         expect(end.rise).toBeCloseTo(0, 9);
-        // Inzwischen läuft die Rampe parallel zur Wand nach vorn: Fuß bei `rampEndAlong` auf der eigenen Spur `exitLaneSide`.
-        expect(end.side).toBeCloseTo(type === 'drag' ? CABLE_OFFSET.drag + EXIT_DRAG_GLIDE : exitLaneSide(type, rank), 9);
-        expect(end.along).toBeCloseTo(type === 'drag' ? exitLaneAlong(type, rank) : layout.rampEndAlong, 9);
+        // Inzwischen läuft die Rampe quer zur Wand geradeaus: Fuß bei `side1` auf der eigenen Spur `exitLaneAlong`.
+        expect(end.side).toBeCloseTo(type === 'drag' ? CABLE_OFFSET.drag + EXIT_DRAG_GLIDE : layout.side1, 9);
+        expect(end.along).toBeCloseTo(exitLaneAlong(type, rank), 9);
       }
     }
   });
@@ -105,20 +104,45 @@ describe('Ausstieg: Ablauf der Figuren', () => {
         expect(lane).toBeGreaterThan(layout.opening[0]);
         expect(lane).toBeLessThan(layout.opening[1]);
       }
-      // Steile, kompakte Rampe parallel zur Wand (inzwischen, vorher 1:3,2 quer zur Wand): Länge ≥ 1,6 × Deckhöhe auf
-      // ebenem Gelände, sie beginnt am Ende der Öffnung und steht seitlich höchstens rund 6 m über die Wand.
+      // Kurze Rampe quer zur Wand (1:8), so breit wie die Öffnung: Länge ≥ 8 × Deckhöhe, Podest von der Wand bis `rampTopSide`,
+      // Fuß höchstens rund 5 m jenseits der Wand.
       expect(layout.rampRun).toBeGreaterThanOrEqual(STATION_SPECS[type].deck * EXIT_RAMP_RUN_PER_RISE - 1e-9);
-      expect(layout.rampStartAlong).toBeCloseTo(layout.opening[1], 9);
       expect(layout.side0).toBeGreaterThan(STATION_SPECS[type].width / 2);
-      expect(layout.side1 - STATION_SPECS[type].width / 2).toBeLessThan(6.5);
-      for (let rank = 0; rank < SEATS_PER_CARRIER[type]; rank++) {
-        const side = exitLaneSide(type, rank);
-        expect(side).toBeGreaterThan(layout.side0);
-        expect(side).toBeLessThan(layout.side1);
-      }
+      expect(layout.rampTopSide).toBeGreaterThan(layout.side0);
+      expect(layout.side1).toBeCloseTo(layout.rampTopSide + layout.rampRun, 9);
+      expect(layout.side1 - STATION_SPECS[type].width / 2).toBeLessThan(5.5);
+      expect(layout.width).toBeCloseTo(layout.opening[1] - layout.opening[0], 9);
       expect(layout.opening[1] - layout.opening[0]).toBeLessThan(STATION_SPECS[type].length);
     }
     expect(exitRampLayout('drag').hasRamp).toBe(false);
+  });
+
+  it('geradeaus hinaus: ab der Wand bleibt `along` auf der Spur, nur `side` wächst, die Höhe sinkt erst auf der Rampe', () => {
+    for (const type of CABLE_TYPES) {
+      const half = STATION_SPECS[type].width / 2;
+      const layout = exitRampLayout(type);
+      for (let rank = 0; rank < SEATS_PER_CARRIER[type]; rank++) {
+        const lane = exitLaneAlong(type, rank);
+        let previous = poseAt(type, 0, rank);
+        for (let tau = 0.01; tau <= 1; tau += 0.01) {
+          const p = poseAt(type, tau, rank);
+          if (p.side >= half) {
+            expect(p.along).toBeCloseTo(lane, 9);
+            expect(p.side).toBeGreaterThanOrEqual(previous.side - 1e-9);
+            // Blickrichtung außerhalb der Wand: geradeaus nach außen (+side), kein Abbiegen.
+            if (p.side < layout.side1 - 1e-6) {
+              expect(p.headingSide).toBeCloseTo(1, 9);
+              expect(p.headingAlong).toBeCloseTo(0, 9);
+            }
+            // Auf dem Podest bleibt die Figur auf Deckhöhe, erst auf der Rampe sinkt sie.
+            if (p.side <= layout.rampTopSide) expect(p.rise).toBeCloseTo(1, 9);
+          }
+          previous = p;
+        }
+        const end = poseAt(type, 1, rank);
+        expect(end.side).toBeCloseTo(layout.side1, 9);
+      }
+    }
   });
 
   it('Figuren einer Gruppe kommen sich nie näher als 0,4 m', () => {
@@ -146,7 +170,7 @@ describe('Ausstieg: Ablauf der Figuren', () => {
 
   it('Schlepplift: ebenerdig seitlich weg', () => {
     for (let tau = 0; tau <= 1; tau += 0.1) expect(poseAt('drag', tau, 0).rise).toBe(0);
-    expect(poseAt('drag', 1, 0).side).toBeGreaterThan(CABLE_OFFSET.drag + 5);
+    expect(poseAt('drag', 1, 0).side).toBeCloseTo(CABLE_OFFSET.drag + EXIT_DRAG_GLIDE, 9);
   });
 });
 
@@ -160,7 +184,7 @@ describe('Ausstieg: Zeitpunkt aus dem Umlauf der Fahrzeuge', () => {
   it('Ausstiegslinie liegt LOAD_ALONG vor dem Ende der Fahrlinie', () => {
     for (const type of TYPES) {
       expect(exitLine(type, 800)).toBeCloseTo(800 - LOAD_ALONG[type], 9);
-      expect(exitLine(type, 2)).toBe(0);
+      expect(exitLine(type, LOAD_ALONG[type] - 1)).toBe(0);
     }
   });
 

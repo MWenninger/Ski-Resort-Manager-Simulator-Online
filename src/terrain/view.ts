@@ -3,6 +3,7 @@
 // Inzwischen nur noch das Zusammenstecken: Boden in ground-render.ts, Wald in forest-render.ts, Kulisse in backdrop.ts.
 import type { ViewFactory } from '../app/view';
 import { setAtmosphereProfile } from '../render/atmosphere';
+import { createQualityMaterial, createSnowMaterial, createSurfaceMaterial } from '../render/surface-material';
 import { createBackdrop, touchesMapEdge } from './backdrop';
 import { createForest, createForestResources } from './forest-render';
 import { createGroundMaterial, TileGrid, type Region } from './ground-render';
@@ -16,15 +17,29 @@ export const createTerrainView: ViewFactory = (ctx) => {
   // Boden-Material mit Dunst, Talnebel und Randfaktor; Bäume, Bildtafeln und Kulisse haben den Baustein ebenfalls.
   const ground = createGroundMaterial(game);
   const forestResources = createForestResources();
+  // Boden der Kulisse: wie der Boden der Karte Lambert auf „niedrig“, sonst Schneematerial (ohne Profil-Shader).
+  const backdropGround = createQualityMaterial((kind) =>
+    kind === 'standard' ? createSnowMaterial({ vertexColors: true }, 'terrain') : createSurfaceMaterial({ vertexColors: true }),
+  );
 
   // Boden in Kacheln: bei Terraforming (`terrainChanged`) werden nur Kacheln im Änderungsbereich neu gebaut.
-  const tiles = new TileGrid(scene, terrain, createForestDensity(terrain, game.state.seed), ground.material);
+  // Wechselt der Fein-Bereich, meldet das Gitter es synchron: Auflagen (Pistenband) setzen ihre Höhen im selben Bild neu.
+  const tiles = new TileGrid(scene, terrain, createForestDensity(terrain, game.state.seed), ground.material, {
+    onSurfaceChange: (regions) => ctx.drive.groundChanged(regions),
+  });
+
+  // Fahrmodus: Physik und Zeichnung fahren auf derselben Fläche (feines Netz um den Fahrer, sonst das 20-m-Netz).
+  ctx.drive.setGroundHeight((x, z) => tiles.groundHeightAt(x, z));
 
   // Kulisse um die Karte (nur Ansicht): Fortsetzung des Berges mit Fernwald.
-  const makeBackdrop = () => createBackdrop(scene, terrain, game.state.seed, forestResources.farGeometry, forestResources.backdropMaterial);
+  const makeBackdrop = () => createBackdrop(scene, terrain, game.state.seed, forestResources.farGeometry, forestResources.backdropMaterial, backdropGround.current);
   let backdrop = makeBackdrop();
 
   const forest = createForest(ctx, forestResources);
+
+  // Qualitätswechsel zur Laufzeit: Boden und Kulisse bekommen das Material der neuen Stufe, das alte wird freigegeben.
+  const offGroundSwap = ground.onSwap((material) => tiles.setMaterial(material));
+  const offBackdropSwap = backdropGround.onSwap((material) => backdrop.setGroundMaterial(material));
 
   // Änderungsbereiche seit dem letzten Bild; Revisionswechsel ohne Ereignis baut alles neu.
   let pending: Region[] = [];
@@ -59,20 +74,34 @@ export const createTerrainView: ViewFactory = (ctx) => {
   };
   applyProfile(ctx.profile.active);
   const offProfile = ctx.profile.onChange(applyProfile);
+  // Im Fahrmodus ist der Höhenprofil-Modus aus und gesperrt (Taste H und Knopf wirkungslos); nach dem Verlassen kommt er nicht zurück.
+  ctx.profile.setLocked(ctx.drive.active);
+  const offDriveLock = ctx.drive.onChange((active) => ctx.profile.setLocked(active));
 
   return {
     name: 'terrain',
     update: () => {
       applyTerrainChanges();
+      // Feines Netz um den Fahrer (nur im Fahrmodus; baut höchstens eine Kachel je Bild).
+      const { x, z } = ctx.drive.telemetry;
+      if (ctx.drive.active && x !== null && z !== null) tiles.setFocus(x, z);
+      else tiles.clearFocus();
+      tiles.update();
       forest.refresh();
     },
     dispose: () => {
+      ctx.drive.setGroundHeight(null);
       off();
       offProfile();
+      offDriveLock();
+      ctx.profile.setLocked(false);
+      offGroundSwap();
+      offBackdropSwap();
       backdrop.dispose();
       tiles.dispose();
       forest.dispose();
       ground.dispose();
+      backdropGround.dispose();
       forestResources.dispose();
       setAtmosphereProfile(false);
     },

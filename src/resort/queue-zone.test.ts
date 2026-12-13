@@ -1,7 +1,7 @@
-// Modell der Anstell-Zone: Geländer, Treppe, Podest, Drehkreuze; Dreiecksbudget und Deckhöhe.
+// Modell der Anstell-Zone: Schneerampe, Podest, Drehkreuze (inzwischen ohne Gassen und Geländer); Dreiecksbudget und Deckhöhe.
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { QUEUE_RAIL_HEIGHT, QUEUE_ZONE_SPECS, STATION_SPECS, stationFloorHeight, toWorld, stationFrame, queueZoneLayout, queueZonePath, queueSlot } from '../core/station-layout';
+import { QUEUE_RAIL_HEIGHT, STATION_SPECS, stationFloorHeight, toWorld, stationFrame, queueZonePath, queueSlot } from '../core/station-layout';
 import type { Lift, LiftType } from '../core/state';
 import { createFixtureTerrain } from '../core/testing/fixture';
 import { createLiftResources, createLiftVisual } from './lift-render';
@@ -9,7 +9,6 @@ import { addQueueZone } from './lift-stations';
 import { PartBuilder } from '../render/parts-render';
 
 const CABLE_TYPES: readonly LiftType[] = ['chair4', 'chair6', 'chair8', 'gondola'];
-const ALL_TYPES: readonly LiftType[] = ['drag', ...CABLE_TYPES];
 const DIR = { x: 0, z: -1 };
 const AXIS = { x: 0, z: 500 };
 
@@ -25,10 +24,11 @@ function build(type: LiftType, which: 'bottom' | 'middle', groundAt: (x: number,
 }
 
 describe('Anstell-Zone: Modell', () => {
-  // Budget 2.000 (vorher 1.600): inzwischen zwei Treppenläufe mit Wendepodest für das höhere Deck (7,4 bzw. 9,7 m).
-  it('alle Lifttypen und Stationen bauen ohne Fehler, die Zone bleibt im Dreiecksbudget (unter 2.000)', () => {
-    for (const type of ALL_TYPES) {
-      for (const which of type === 'drag' ? (['bottom'] as const) : (['bottom', 'middle'] as const)) {
+  // Budget 2.000 (vorher 1.600); ohne Treppe bleibt die Zone weit darunter.
+  it('alle Lifttypen und Stationen bauen ohne Fehler, die Zone bleibt im Dreiecksbudget (unter 2.000); Schlepplift ohne Zugang', () => {
+    expect(addQueueZone(new PartBuilder(), 'drag', 'bottom', AXIS, DIR, 100 + stationFloorHeight('drag'), () => 100).samples).toBe(0);
+    for (const type of CABLE_TYPES) {
+      for (const which of ['bottom', 'middle'] as const) {
         const { triangles, box } = build(type, which, () => 100, 100 + stationFloorHeight(type));
         expect(triangles).toBeGreaterThan(100);
         expect(triangles).toBeLessThan(2000);
@@ -37,38 +37,37 @@ describe('Anstell-Zone: Modell', () => {
     }
   });
 
-  it('die Treppe erreicht die Deckhöhe (höchster Punkt: Deck + Geländer bzw. Drehkreuz)', () => {
+  it('die Rampe erreicht die Deckhöhe (höchster Punkt: Deck + Drehkreuz), ohne Stufen, glatt aus wenigen Dreiecken', () => {
     for (const type of CABLE_TYPES) {
       const deckY = 100 + STATION_SPECS[type].deck;
-      const { box, built } = build(type, 'bottom', () => 100, deckY);
-      expect(built.stairTopY).toBe(deckY);
+      const { box, built, triangles } = build(type, 'bottom', () => 100, deckY);
+      expect(built.rampTopY).toBe(deckY);
+      // Auf ebenem Gelände beginnt die Rampe auf Schneehöhe.
+      expect(built.rampFootY).toBeCloseTo(100, 9);
+      expect(built.samples).toBeGreaterThanOrEqual(2);
       expect(box.max.y).toBeGreaterThanOrEqual(deckY + QUEUE_RAIL_HEIGHT - 0.05);
       expect(box.max.y).toBeLessThanOrEqual(deckY + 1.2);
-      // Auf ebenem Gelände: Stufen von rund 0,3 m, je Lauf gerundet (zwei Läufe mit Kehre).
-      const deck = STATION_SPECS[type].deck;
-      const turn = queueZoneLayout(type, 'bottom').turnRise;
-      expect(built.steps).toBe(Math.ceil((deck * turn) / 0.3 - 1e-9) + Math.ceil((deck * (1 - turn)) / 0.3 - 1e-9));
+      // Eine Treppe hätte je Stufe zwei Boxen (24 Dreiecke): ohne Stufen bleibt die Zone klein.
+      expect(triangles).toBeLessThan(1200);
     }
   });
 
-  it('Gelände am Treppenfuß tiefer: die Treppe wird nicht länger, sondern steiler; Stufenzahl begrenzt (30 je Lauf)', () => {
+  it('Gelände am Rampenfuß tiefer: die Rampe wird nicht länger, sondern steiler', () => {
     const deckY = 100 + STATION_SPECS.chair6.deck;
-    // Die Zone liegt bei z > 500 (hinter der Station, Fahrtrichtung −z): je weiter weg, desto tiefer.
-    const sloped = (_x: number, z: number): number => 100 - (z - 500) * 0.4;
+    // Die Rampe liegt bei x > 0 (rechts der Station, Fahrtrichtung −z): je weiter außen, desto tiefer.
+    const sloped = (x: number): number => 100 - x * 0.4;
     const { built, box } = build('chair6', 'bottom', sloped, deckY);
-    expect(built.steps).toBeLessThanOrEqual(60);
-    expect(built.steps).toBeGreaterThan(Math.ceil(STATION_SPECS.chair6.deck / 0.3));
     expect(box.max.y).toBeLessThanOrEqual(deckY + 1.2);
-    // Am Treppenfuß liegt das Gelände tiefer als das Deck: der erste Tritt liegt knapp über dem Boden.
-    expect(built.stairFootY).toBeLessThan(deckY);
+    // Am Rampenfuß liegt das Gelände tiefer als das Deck: die Rampe steigt vom Gelände zum Deck.
+    expect(built.rampFootY).toBeLessThan(deckY);
+    expect(built.rampTopY).toBe(deckY);
   });
 
-  it('Geländer und Treppe der Zone liegen seitlich innerhalb von ±Stationsbreite/2 + 4,5 m (Talstation)', () => {
-    // Inzwischen zwei Läufe nebeneinander längs der Wand (vorher ein Lauf, +3 m).
-    for (const type of ALL_TYPES) {
+  it('Rampe und Podest liegen seitlich innerhalb von ±Stationsbreite/2 + 5 m (Talstation)', () => {
+    for (const type of CABLE_TYPES) {
       const { box } = build(type, 'bottom', () => 100, 100 + stationFloorHeight(type));
       // Fahrtrichtung −z: Welt-x = Stationsseite (rechts = +x).
-      const limit = STATION_SPECS[type].width / 2 + 4.5;
+      const limit = STATION_SPECS[type].width / 2 + 5;
       expect(box.min.x).toBeGreaterThanOrEqual(-limit);
       expect(box.max.x).toBeLessThanOrEqual(limit);
     }
@@ -90,11 +89,11 @@ describe('Anstell-Zone: Modell', () => {
     const back = queueSlot(path, 1000);
     const f = toWorld(frame, front.side, front.along);
     const b = toWorld(frame, back.side, back.along);
-    // Wartelinie liegt innen vor der rechten Wand (+x), der Eingang hinten (z > 500).
+    // Wartelinie liegt innen vor der rechten Wand (+x), der Eingang außen rechts am Ende der Reihe (seit 2.5.31 keine Gassen hinten).
     expect(f.x).toBeGreaterThan(0);
     expect(f.x).toBeLessThan(STATION_SPECS.chair6.width / 2);
-    expect(b.z).toBeGreaterThan(500 + STATION_SPECS.chair6.length / 2);
-    expect(QUEUE_ZONE_SPECS.chair6.lanes).toBe(4);
+    expect(b.x).toBeGreaterThan(STATION_SPECS.chair6.width / 2 + 12);
+    expect(Math.abs(b.z - 500)).toBeLessThan(STATION_SPECS.chair6.length / 2);
   });
 
   it('Station mit Zone baut (Tal- und Mittelstation einer Gondel), Bergstation ohne Zone', () => {

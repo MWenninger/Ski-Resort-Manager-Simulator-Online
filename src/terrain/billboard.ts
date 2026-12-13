@@ -3,6 +3,7 @@
 // `alphaTest` schneidet die Silhouette aus (keine Sortierung). Licht und Tageslauf kommen weiter vom Lambert-Material, Dunst vom Baustein in atmosphere.ts.
 import * as THREE from 'three';
 import { installAtmosphere } from '../render/atmosphere';
+import { branchSnowMix } from './tree-snow';
 import { installTreeFade, type TreeFadeUniform } from './tree-fade';
 
 /** Breite und Höhe der Textur in Pixeln (Seitenverhältnis wie das Viereck: 9,4 m × 13,8 m). */
@@ -16,9 +17,6 @@ export const BILLBOARD_TOP = 15.6;
 
 /** Wie stark sich das Viereck aus der Senkrechten zur Kamera hin kippt (0 = senkrecht, 1 = steht quer zum Blick); gleicht die Aufsicht aus. */
 export const BILLBOARD_TILT = 0.6;
-
-/** Index der Bildtafel-Stufe in der Verteilung (0 Tanne nah, 1 Fichte nah, 2 Bildtafeln). */
-export const FAR_TARGET = 2;
 
 /**
  * Beleuchtung der Bildtafel (Angleichung an das 3D-Modell, 1.4.10): Statt einer Normale nach oben (zu hell bei hoher Sonne, zu dunkel
@@ -93,7 +91,8 @@ export function firTexturePixels(width = FIR_TEXTURE_WIDTH, height = FIR_TEXTURE
       const facet = Math.floor(across * FACETS);
       const shade = 0.9 + 0.2 * (facet / (FACETS - 1));
       const snowy = hit === TIERS.length - 1 || (facet * 7 + hit) % 3 !== 0;
-      const mix = snowy ? tier.snow : 0;
+      // Wie die Modelle (`branchSnowMix`): oben in der Etage mehr Schnee, die Spitzen-Etage ist ganz weiß.
+      const mix = hit === TIERS.length - 1 ? 1 : branchSnowMix(tier.snow, (y - base) / tier.height, snowy);
       for (let k = 0; k < 3; k++) {
         const green = tier.color[k]! * shade;
         const value = green + (SNOW[k]! - green) * mix;

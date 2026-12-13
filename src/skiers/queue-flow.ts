@@ -1,23 +1,24 @@
-// Verdichtete Darstellung der Wartenden in der Anstell-Zone, reine Funktionen ohne
+// Verdichtete Darstellung der Wartenden in der Anstell-Zone (Paket Q3 Abschnitt C), reine Funktionen ohne
 // Three.js. Die Simulation bleibt unverändert: Wartende haben dort weiter ihre Position (`placeQueues`), die Ansicht zeichnet
 // sie aber nicht mehr einzeln, sondern stellt Statisten (Figuren ohne echten Gast) auf die Plätze der Zone
 // (src/core/station-layout.ts). Bis zu einer Sesselgruppe steht jeder Wartende als Figur da, darüber je `QUEUE_RATIO`
 // Wartende eine Figur; die Plätze der Zone begrenzen die Zahl, bei noch längeren Schlangen steht am Eingang eine kleine
 // Überlauf-Traube. Das Vorrücken ist ein Zähler `shift` in Plätzen, der mit jedem Einstiegstakt weich wächst.
-import type { QueuePose, StationKind } from '../core/station-layout';
+import { QUEUE_SPACING, type QueuePose, type StationKind } from '../core/station-layout';
 import { baseLiftId, isDescentId, isMiddleSectionId } from '../core/lift-ids';
 
 /** So viele Wartende (über eine Sesselgruppe hinaus) stehen für eine Figur. */
 export const QUEUE_RATIO = 3;
 /** Höchstens so viele Figuren in der Überlauf-Traube am Zoneneingang. */
-export const QUEUE_OVERFLOW_MAX = 10;
+export const QUEUE_OVERFLOW_MAX = 0;
 /** Anteil des Einstiegstakts (vom Anfang), in dem die Schlange vorrückt; danach steht sie bis zum nächsten Takt. */
 export const QUEUE_ADVANCE_SHARE = 1 / 3;
 /** Kürzester Einstiegstakt (Anzeige-Spielsekunden), damit das Vorrücken bei sehr schnellen Liften nicht zittert. */
 export const MIN_BOARDING_INTERVAL = 1;
 /** Abstand der Figuren der Überlauf-Traube (m) in Laufrichtung und quer dazu. */
-const OVERFLOW_ROW_SPACING = 1.7;
-const OVERFLOW_COLUMN_SPACING = 1.4;
+// Inzwischen aus den Maßen der Zone: Reihenabstand wie die Wartenden der Schlange, Spalten Schulter an Schulter (vorher 1,7 und 1,4).
+const OVERFLOW_ROW_SPACING = QUEUE_SPACING;
+const OVERFLOW_COLUMN_SPACING = 0.7;
 const OVERFLOW_COLUMNS = 3;
 
 /**

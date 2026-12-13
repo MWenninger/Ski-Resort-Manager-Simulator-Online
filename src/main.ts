@@ -9,6 +9,7 @@ import { getSettings, onSettingsChange, qualityProfile } from './app/settings';
 import { showMainMenu } from './app/menu';
 import { createNewGameState } from './app/sim-setup';
 import { runSession, type SessionOptions } from './app/session';
+import { TONE_MAPPING_EXPOSURE } from './app/render-pipeline-plan';
 import { sessionStartErrorText } from './app/session-errors';
 
 const canvasElement = document.querySelector<HTMLCanvasElement>('#scene');
@@ -45,6 +46,10 @@ const applyPixelRatio = (): void => {
 applyPixelRatio();
 onSettingsChange(applyPixelRatio);
 renderer.setClearColor(0x9cc4e4);
+// Bildweg W1a: Tone-Mapping Khronos PBR Neutral (erhält Farben, Schnee bleibt weiß); niedrig im Material-Shader, mittel/hoch im
+// OutputPass des Composers (app/render-pipeline.ts). Ausgabe sRGB ist der Standard von three.
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE;
 
 /** Lokaler Speicher; sperrt der Browser ihn (blockierte Website-Daten, manche Privatmodi), läuft das Spiel ohne Speichern weiter. */
 let storeIsTemporary = false;

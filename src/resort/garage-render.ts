@@ -3,23 +3,24 @@
 // jede Raupe steht vor ihrem Tor, das dann offen ist. Nachts läuft die Spielzeit nicht (Nachtsprung), daher gibt es keine
 // Fahrt. Liest nur, schreibt nie in den Zustand. Front zeigt nach +z.
 import * as THREE from 'three';
+import { GARAGE_BAYS, GARAGE_DEPTH, GARAGE_PIER, GARAGE_SCALE, GARAGE_WIDTH, garageBayWidth } from '../core/building-dims';
 import type { Garage } from '../core/state';
 import type { Terrain } from '../core/terrain';
 import { PartBuilder } from '../render/parts-render';
 import { BUILDING_COLORS, vec as v } from '../render/building-kit';
+import { buildingRadius } from './building-lod';
+import { buildFarShell, createBuildingLod } from './building-far-render';
 import { createGlassMaterial, createSurfaceMaterial } from '../render/surface-material';
 
-/** Grundmaße der Garage in Metern. */
-const WIDTH = 18;
-const DEPTH = 9;
+/** Grundmaße der Garage in Metern (Breite, Tiefe, Tore und Pfeiler stehen in `core/building-dims.ts`, auch für die Hindernisse des Fahrmodus). */
+const WIDTH = GARAGE_WIDTH;
+const DEPTH = GARAGE_DEPTH;
 const WALL_HEIGHT = 5;
 const FOUNDATION = 3;
 const GATE_HEIGHT = 4.2;
-const BAYS = 4;
-const PIER = 0.9;
-const BAY_WIDTH = (WIDTH - PIER * (BAYS + 1)) / BAYS;
-/** Vergrößerung der ganzen Garage samt Raupen im Spiel (siehe HUT_SCALE in hut-render.ts); die Maße oben sind der Entwurf vor diesem Faktor. */
-const GARAGE_SCALE = 2.2;
+const BAYS = GARAGE_BAYS;
+const PIER = GARAGE_PIER;
+const BAY_WIDTH = garageBayWidth();
 /** Vor dem Tor parkt die Raupe so weit (m) von der Hallenfront. */
 const CAT_FRONT = DEPTH / 2 + 3.3;
 
@@ -51,6 +52,8 @@ export interface GarageResources {
   readonly doorClosed: THREE.BufferGeometry;
   readonly doorClosedGlass: THREE.BufferGeometry;
   readonly doorOpen: THREE.BufferGeometry;
+  /** Fernstufe: Kasten mit Flachdach in den Maßen der Halle, ohne Tore, Fenster und Raupen. */
+  readonly far: THREE.BufferGeometry;
   readonly cat: THREE.BufferGeometry;
   readonly catGlass: THREE.BufferGeometry;
   readonly solidMaterial: THREE.MeshLambertMaterial;
@@ -128,6 +131,18 @@ function buildOpenDoor(): THREE.BufferGeometry {
 }
 
 /** Pistenraupe: orangener Rumpf, Kabine mit Glas, zwei Ketten mit Laufrädern, Räumschild, Heckfräse, Warnleuchte. Ursprung am Boden, Front +z. */
+/** Fernstufe der Garage: Sockel, Wandkasten, Flachdach mit Schnee in den Maßen von `buildHall`. */
+function buildGarageFar(): THREE.BufferGeometry {
+  return buildFarShell({
+    width: WIDTH,
+    depth: DEPTH,
+    foundation: FOUNDATION,
+    foundationColor: COLOR.wallShade,
+    bands: [{ height: WALL_HEIGHT, color: COLOR.wall }],
+    roof: { kind: 'flat', overhang: 0.2, thickness: 0.3, color: COLOR.roof },
+  });
+}
+
 function buildCat(): { solid: THREE.BufferGeometry; glass: THREE.BufferGeometry } {
   const solid = new PartBuilder();
   const glass = new PartBuilder();
@@ -159,6 +174,7 @@ export function createGarageResources(): GarageResources {
   const door = buildClosedDoor();
   const cat = buildCat();
   const doorOpen = buildOpenDoor();
+  const far = buildGarageFar();
   const solidMaterial = createSurfaceMaterial({ vertexColors: true });
   const glassMaterial = createGlassMaterial(0.55);
   return {
@@ -167,12 +183,13 @@ export function createGarageResources(): GarageResources {
     doorClosed: door.solid,
     doorClosedGlass: door.glass,
     doorOpen,
+    far,
     cat: cat.solid,
     catGlass: cat.glass,
     solidMaterial,
     glassMaterial,
     dispose() {
-      for (const g of [hall.solid, hall.glass, door.solid, door.glass, doorOpen, cat.solid, cat.glass]) g.dispose();
+      for (const g of [hall.solid, hall.glass, door.solid, door.glass, doorOpen, cat.solid, cat.glass, far]) g.dispose();
       solidMaterial.dispose();
       glassMaterial.dispose();
     },
@@ -183,6 +200,8 @@ export interface GarageVisual {
   readonly group: THREE.Group;
   /** Gleicht die Zahl der geparkten Raupen mit der Garage ab (nur bei Änderung wird neu aufgebaut). */
   update(garage: Garage): void;
+  /** Kamerastandort: wählt Nah- oder Fernstufe. */
+  setViewpoint(x: number, y: number, z: number): void;
   dispose(): void;
 }
 
@@ -202,6 +221,7 @@ export function createGarageVisual(garage: Garage, terrain: Terrain, resources: 
   group.scale.setScalar(GARAGE_SCALE);
   const yaw = garage.rotation ?? 0;
   group.rotation.y = yaw;
+  const lod = createBuildingLod(group, resources.solidMaterial, buildingRadius(WIDTH + 2, DEPTH + 8, WALL_HEIGHT), WALL_HEIGHT / 2, resources.far);
   const [cosYaw, sinYaw] = [Math.cos(yaw), Math.sin(yaw)];
 
   // Tore und Raupen je Stellplatz: belegte Plätze haben ein offenes Tor und die Raupe davor.
@@ -210,6 +230,7 @@ export function createGarageVisual(garage: Garage, terrain: Terrain, resources: 
   let shown = -1;
   return {
     group,
+    setViewpoint: lod.setViewpoint,
     update(current) {
       if (current.cats === shown) return;
       shown = current.cats;

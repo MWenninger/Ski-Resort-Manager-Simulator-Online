@@ -1,9 +1,16 @@
 // Reine Entscheidungen der Sitzung: Bildrate, Rechenbudget, Zwischenspeichern, Saisonende, Speichern und beenden.
 import { describe, expect, it } from 'vitest';
 import {
+  driveClockSeconds,
+  driveDisplayRate,
+  driveNoticesDue,
+  DRIVE_NOTICE_INTERVAL,
+  shouldLeaveDrive,
   AUTOSAVE_INTERVAL,
   MIN_FRAME_MS,
   SIM_BUDGET_MS,
+  SIM_BUDGET_MIN_MS,
+  simBudgetMs,
   autosaveDue,
   autosaveOnLeave,
   autosaveOnVisibility,
@@ -66,5 +73,44 @@ describe('Saisonende und Beenden', () => {
     expect(saveBeforeExit(true, true)).toBe(true);
     expect(saveBeforeExit(false, false)).toBe(true);
     expect(saveBeforeExit(false, true)).toBe(false);
+  });
+});
+
+describe('Fahrmodus: Zeitfaktor der Sitzung', () => {
+  it('Echtzeit: eine Bildzeit ergibt über den Takt (240 je Sekunde bei 1×) genau so viele Spielsekunden', () => {
+    expect(driveClockSeconds(0.2, 1, false, 240) * 240).toBeCloseTo(0.2, 9);
+    expect(driveClockSeconds(0.1, 20, false, 240) * 240).toBeCloseTo(2, 9);
+  });
+  it('Pause und ungültige Werte liefern 0, lange Bilder werden gekürzt', () => {
+    expect(driveClockSeconds(0.1, 1, true, 240)).toBe(0);
+    expect(driveClockSeconds(0, 1, false, 240)).toBe(0);
+    expect(driveClockSeconds(10, 1, false, 240) * 240).toBeCloseTo(0.25, 9);
+  });
+  it('Anzeigeuhr läuft 1:1 mit der Welt, in der Pause nicht', () => {
+    expect(driveDisplayRate(1, false)).toBe(1);
+    expect(driveDisplayRate(20, false)).toBe(20);
+    expect(driveDisplayRate(20, true)).toBe(0);
+  });
+});
+
+describe('Fahrmodus: Rückkehr und Warnungen', () => {
+  it('verlässt den Fahrmodus bei Betriebsschluss und Saisonende, sonst nicht', () => {
+    expect(shouldLeaveDrive(true, true, false)).toBe(true);
+    expect(shouldLeaveDrive(true, false, true)).toBe(true);
+    expect(shouldLeaveDrive(true, false, false)).toBe(false);
+    expect(shouldLeaveDrive(false, true, true)).toBe(false);
+  });
+  it('berechnet die Warnungen höchstens alle halbe Sekunde', () => {
+    expect(driveNoticesDue(0.49)).toBe(false);
+    expect(driveNoticesDue(DRIVE_NOTICE_INTERVAL)).toBe(true);
+  });
+});
+
+describe('simBudgetMs', () => {
+  it('nimmt gut die Hälfte des Bildabstands, zwischen Unter- und Obergrenze', () => {
+    expect(simBudgetMs(1000 / 60)).toBeCloseTo(9.17, 1);
+    expect(simBudgetMs(1000 / 30)).toBe(SIM_BUDGET_MS);
+    expect(simBudgetMs(100)).toBe(SIM_BUDGET_MS);
+    expect(simBudgetMs(0)).toBe(SIM_BUDGET_MIN_MS);
   });
 });

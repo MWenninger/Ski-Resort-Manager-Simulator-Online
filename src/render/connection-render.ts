@@ -9,17 +9,22 @@ import type { ConnectionLink } from '../core/connect';
 import type { Vec2 } from '../core/state';
 import type { Terrain } from '../core/terrain';
 
-/** Abstand der Stützpunkte entlang der Linie (m) und Höhe über dem Gelände (m). */
-const SAMPLE_SPACING = 12;
-const LIFT = 2.5;
+/**
+ * Abstand der Stützpunkte entlang der Linie (m) und Höhe über dem Gelände (m). Maßstab: Gäste sind 1,8 m, das Pistenband
+ * liegt nur ≈ 0,3 m über dem Boden; die Linie schwebt daher ≈ 1,5 m (vorher 2,5). Dichter abgetastet (8 m), damit sie
+ * dem feinen Gelände (10-m-Kacheln) folgt.
+ */
+const SAMPLE_SPACING = 8;
+const LIFT = 1.5;
 /** Farben der Verbindungen: grün = Gäste kommen hinüber, rot = knapp zu weit. */
 const CONNECTED_COLOR = 0x2ecc71;
 const NEAR_MISS_COLOR = 0xe74c3c;
 /**
  * Fallen beide Punkte (fast) zusammen, z. B. eine eingerastete Piste an der Station, zeigt ein kleiner
- * gestrichelter Kreis mit diesem Radius (m) die Verbindung, weil eine Linie dann unsichtbar wäre.
+ * gestrichelter Kreis mit diesem Radius (m) die Verbindung, weil eine Linie dann unsichtbar wäre. Die Stationen sind
+ * 7–11 m breit (Halbmesser 3,5–5,5 m): 4,5 m umschließt eine Station knapp.
  */
-const MARK_RADIUS = 9;
+const MARK_RADIUS = 4.5;
 const MARK_SEGMENTS = 16;
 
 export interface DashedLinesOptions {
@@ -32,7 +37,17 @@ export interface DashedLinesOptions {
   readonly renderOrder: number;
   /** false: durchgezogene Linie (Standard: gestrichelt). */
   readonly dashed?: boolean;
+  /** Länge von Strich und Lücke in Metern (Standard `DASH_SIZE`/`GAP_SIZE`). */
+  readonly dashSize?: number;
+  readonly gapSize?: number;
 }
+
+/** Standard-Strichlänge und -Lücke (m) für große Umrisse (Reichweite, Garagenradius, Anstell-Zone). */
+export const DASH_SIZE = 8;
+export const GAP_SIZE = 6;
+/** Verbindungsstellen sind kurz (Linie oder Kreis ≈ 6 m): halb so lange Striche, sonst sähe man nur einen Strich. */
+export const CONNECTION_DASH_SIZE = 3;
+export const CONNECTION_GAP_SIZE = 2.5;
 
 export class DashedLines {
   readonly object: LineSegments2;
@@ -48,8 +63,8 @@ export class DashedLines {
       color: options.color,
       linewidth: options.linewidth,
       dashed: options.dashed ?? true,
-      dashSize: 8,
-      gapSize: 6,
+      dashSize: options.dashSize ?? DASH_SIZE,
+      gapSize: options.gapSize ?? GAP_SIZE,
       transparent: true,
       opacity: options.opacity,
       depthTest: options.depthTest,
@@ -136,8 +151,9 @@ export class ConnectionLines {
   private readonly nearMiss: DashedLines;
 
   constructor(terrain: Terrain, options: Omit<DashedLinesOptions, 'color'>) {
-    this.connected = new DashedLines(terrain, { ...options, color: CONNECTED_COLOR });
-    this.nearMiss = new DashedLines(terrain, { ...options, color: NEAR_MISS_COLOR });
+    const dash = { dashSize: CONNECTION_DASH_SIZE, gapSize: CONNECTION_GAP_SIZE };
+    this.connected = new DashedLines(terrain, { ...dash, ...options, color: CONNECTED_COLOR });
+    this.nearMiss = new DashedLines(terrain, { ...dash, ...options, color: NEAR_MISS_COLOR });
     this.object.name = 'connection-lines';
     this.object.add(this.connected.object, this.nearMiss.object);
   }

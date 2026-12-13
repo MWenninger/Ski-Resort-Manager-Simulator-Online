@@ -49,6 +49,10 @@ const BUILD_MENU: readonly { title: string; entries: readonly MenuEntry[] }[] = 
       { id: 'demolish', label: 'Abreißen', hint: 'Anlage abreißen' },
     ],
   },
+  {
+    title: 'Fahren',
+    entries: [{ id: 'drive', label: 'Fahren', hint: 'Auf eine Stelle im Gelände klicken: dort losfahren' }],
+  },
 ];
 
 /**

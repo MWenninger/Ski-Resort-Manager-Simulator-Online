@@ -75,3 +75,61 @@ describe('ToolState', () => {
     expect(tools.pisteOptions).toEqual({ ...before, snap: !before.snap });
   });
 });
+
+describe('DriveMode (Fahrmodus)', () => {
+  it('wechselt Ein- und Ausstieg, meldet Zuhörer, setzt Pause und Zeitfaktor beim Ausstieg zurück', async () => {
+    const { DriveMode } = await import('./view');
+    const drive = new DriveMode();
+    const seen: boolean[] = [];
+    const off = drive.onChange((on) => seen.push(on));
+    drive.enter({ x: 1, z: 2, heading: 0 });
+    drive.togglePause();
+    drive.setBoost(20);
+    expect(drive.active).toBe(true);
+    expect(drive.start).toEqual({ x: 1, z: 2, heading: 0 });
+    expect(drive.paused).toBe(true);
+    drive.exit();
+    expect(drive.active).toBe(false);
+    expect(drive.paused).toBe(false);
+    expect(drive.boost).toBe(1);
+    drive.exit();
+    off();
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('hält Warnungen fürs Fahr-HUD und leert sie beim Ausstieg', async () => {
+    const { DriveMode } = await import('./view');
+    const drive = new DriveMode();
+    drive.enter();
+    drive.setNotices([{ text: 'Parkplatz voll', level: 'warn' }]);
+    expect(drive.notices).toEqual([{ text: 'Parkplatz voll', level: 'warn' }]);
+    drive.exit();
+    expect(drive.notices).toEqual([]);
+  });
+
+  it('Linse der Ich-Sicht gilt nur im Fahrmodus und fällt beim Verlassen weg', async () => {
+    const { DriveMode } = await import('./view');
+    const drive = new DriveMode();
+    drive.setLens({ horizontalDeg: 125, strength: 0.6 });
+    expect(drive.lens).toBeNull();
+    drive.enter();
+    drive.setLens({ horizontalDeg: 125, strength: 0.6 });
+    expect(drive.lens).toEqual({ horizontalDeg: 125, strength: 0.6 });
+    drive.exit();
+    drive.enter();
+    expect(drive.lens).toBeNull();
+  });
+
+  it('Ich-Sicht-Merker (echte Größe der Gäste) gilt nur im Fahrmodus und fällt beim Verlassen weg', async () => {
+    const { DriveMode } = await import('./view');
+    const drive = new DriveMode();
+    drive.setEyeView(true);
+    expect(drive.eyeView).toBe(false);
+    drive.enter();
+    drive.setEyeView(true);
+    expect(drive.eyeView).toBe(true);
+    drive.exit();
+    drive.enter();
+    expect(drive.eyeView).toBe(false);
+  });
+});

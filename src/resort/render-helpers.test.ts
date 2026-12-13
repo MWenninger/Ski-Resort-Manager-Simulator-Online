@@ -54,16 +54,24 @@ describe('Parkplatz: Stellplätze der Autos (parkingSlots über die Darstellung)
     const visual = createParkingVisual(parent, createFixtureTerrain());
     const parking = { ...createParking({ x: 0, z: 400 }), capacity };
     visual.update(parking, capacity * GUESTS_PER_CAR);
-    const cars = parent.getObjectByName('parking-cars') as THREE.InstancedMesh;
+    // Die Autos liegen je Parkblock in einem Instanz-Mesh (Zellen in Belegungsreihenfolge, W1L-c).
+    const cellMeshes: THREE.InstancedMesh[] = [];
+    parent.traverse((o) => {
+      if (o.name === 'parking-cars') cellMeshes.push(o as THREE.InstancedMesh);
+    });
     const slots: { x: number; z: number }[] = [];
     const matrix = new THREE.Matrix4();
     const position = new THREE.Vector3();
-    for (let i = 0; i < cars.count; i++) {
-      cars.getMatrixAt(i, matrix);
-      position.setFromMatrixPosition(matrix);
-      slots.push({ x: position.x, z: position.z });
+    let total = 0;
+    for (const cars of cellMeshes) {
+      total += cars.instanceMatrix.count;
+      for (let i = 0; i < cars.count; i++) {
+        cars.getMatrixAt(i, matrix);
+        position.setFromMatrixPosition(matrix);
+        slots.push({ x: position.x, z: position.z });
+      }
     }
-    expect(cars.instanceMatrix.count).toBe(capacity);
+    expect(total).toBe(capacity);
     visual.dispose();
     return slots;
   }

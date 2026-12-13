@@ -42,7 +42,7 @@ describe('Hütten bauen', () => {
     const { game } = resortGame();
     expect(game.quote({ type: 'buildHut', position: { x: 60, z: 0 } }).ok).toBe(false);
     expect(game.quote({ type: 'buildHut', position: { x: 60 + HUT_MAX_DISTANCE + 80, z: 0 } }).reason).toMatch(/neben Pisten/);
-    expect(game.quote({ type: 'buildHut', position: { x: 5, z: 250 + 28 } }).reason).toMatch(/Station/);
+    expect(game.quote({ type: 'buildHut', position: { x: 5, z: 250 + 20 } }).reason).toMatch(/Station/);
     game.execute({ type: 'buildHut', position: { x: 100, z: 0 } });
     expect(game.quote({ type: 'buildHut', position: { x: 110, z: 0 } }).reason).toMatch(/Hütte/);
     expect(evaluateHut(game.terrain, game.state, { x: 450, z: 0 }).ok).toBe(false);

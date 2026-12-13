@@ -4,11 +4,15 @@
 // genau eines von beiden (keine Löcher, kein Doppeltes), ohne Sortierung und ohne Flackern bei Kamerabewegung (das Muster hängt am
 // Bildschirm, der Anteil nur am Abstand). Die Rechnung steht als reine Funktion (getestet) und als GLSL im Vertex-/Fragment-Shader.
 // Gewählt gegenüber Alpha-Blending (bräuchte Sortierung der Instanzen) und gegenüber Größenänderung (der Baum „wächst“ sichtbar).
+// Seit 2.5.3 (W1L-e) drei Stufen: Vollmodell → Mittelmodell → Bildtafel. Zwei Bänder (innen: Voll → Mittel, außen: Mittel → Bildtafel,
+// die sich nicht überlappen) teilen sich dasselbe Rauschen: Voll zeichnet bei `noise >= innen`, Mittel bei `außen <= noise < innen`,
+// Bildtafel bei `noise < außen`; jedes Pixel gehört genau einer Stufe.
 import * as THREE from 'three';
 import { smoothstep } from './noise';
+import { lodRanges, TREE_FADE_BAND, TREE_FADE_BAND_INNER } from './tree-lod';
 
-/** Breite des Übergangsbands in Metern. */
-export const TREE_FADE_BAND = 150;
+// Bandbreiten und Grenzen der Verteilung stehen rein in `tree-lod.ts` (diese Datei zeichnet, die Rechnung nicht).
+export { lodRanges, TREE_FADE_BAND, TREE_FADE_BAND_INNER };
 
 /** Anteil der Bildtafel im Band: 0 = nur 3D-Baum (näher als `near`), 1 = nur Bildtafel (ferner als `near + band`). */
 export function treeFadeAmount(distance: number, near: number, band: number = TREE_FADE_BAND): number {
@@ -22,55 +26,71 @@ export function ditherNoise(x: number, y: number): number {
 }
 
 /** Ob das Pixel gezeichnet wird: 3D-Baum, solange der Bildtafel-Anteil höchstens das Rauschen ist; Bildtafel im Rest (gegenläufig). */
-export function ditherKeeps(role: TreeFadeRole, fade: number, noise: number): boolean {
+export function ditherKeeps(role: 'model' | 'billboard', fade: number, noise: number): boolean {
   return role === 'model' ? fade <= noise : fade > noise;
 }
 
-/** Grenzen für die Verteilung auf die Meshes (als Quadrate): 3D-Modell bis `modelMaxSquared`, Bildtafel ab `billboardMinSquared`; `margin` = Kamerabewegung bis zur Neuverteilung. */
-export function lodRanges(near: number, band: number, margin: number): { modelMaxSquared: number; billboardMinSquared: number } {
-  const modelMax = near + band + margin;
-  const billboardMin = Math.max(0, near - margin);
-  return { modelMaxSquared: modelMax * modelMax, billboardMinSquared: billboardMin * billboardMin };
+/** Welche Stufe ein Pixel zeigt, wenn `fadeInner` der Anteil Mittel statt Voll und `fadeOuter` der Anteil Bildtafel statt Mittel ist (`fadeInner >= fadeOuter`). */
+export function treeLodLayer(fadeInner: number, fadeOuter: number, noise: number): 'full' | 'mid' | 'billboard' {
+  if (noise >= fadeInner) return 'full';
+  return noise >= fadeOuter ? 'mid' : 'billboard';
 }
 
-export type TreeFadeRole = 'model' | 'billboard';
+/** `model` = Vollmodell (blendet über das innere Band aus), `mid` = Mittelmodell (innen ein, außen aus), `billboard` = Bildtafel (über das äußere Band ein). */
+export type TreeFadeRole = 'model' | 'mid' | 'billboard';
 
 /** Gemeinsame Uniform: Beginn und Ende des Bands (Abstand zur Kamera in Metern). */
 export interface TreeFadeUniform {
   value: THREE.Vector2;
 }
 
-export function createTreeFadeUniform(near: number): TreeFadeUniform {
-  return { value: new THREE.Vector2(near, near + TREE_FADE_BAND) };
+export function createTreeFadeUniform(near: number, band: number = TREE_FADE_BAND): TreeFadeUniform {
+  return { value: new THREE.Vector2(near, near + band) };
 }
 
-export function setTreeFadeRange(uniform: TreeFadeUniform, near: number): void {
-  uniform.value.set(near, near + TREE_FADE_BAND);
+export function setTreeFadeRange(uniform: TreeFadeUniform, near: number, band: number = TREE_FADE_BAND): void {
+  uniform.value.set(near, near + band);
 }
 
 /**
- * Hängt das Ausblenden an ein Material mit Instanzen: Der Vertex-Shader bestimmt den Bildtafel-Anteil aus dem Abstand der Instanzmitte
- * zur Kamera, der Fragment-Shader verwirft Pixel nach `ditherKeeps`. Läuft nach einem schon gesetzten `onBeforeCompile`; bei der
- * Bildtafel muss `bbCenter` (Mitte in Weltkoordinaten) im Vertex-Shader schon stehen.
+ * Hängt das Ausblenden an ein Material mit Instanzen: Der Vertex-Shader bestimmt den Anteil aus dem Abstand der Instanzmitte
+ * zur Kamera, der Fragment-Shader verwirft Pixel nach `ditherKeeps` bzw. `treeLodLayer`. Läuft nach einem schon gesetzten `onBeforeCompile`;
+ * bei der Bildtafel muss `bbCenter` (Mitte in Weltkoordinaten) im Vertex-Shader schon stehen.
+ * `uniform` ist das Band der Rolle: bei `model` das innere Band (Voll → Mittel, oder Voll → Bildtafel ohne Mittelstufe), bei `billboard`
+ * das äußere; die Rolle `mid` braucht beides: `uniform` = äußeres Band, `inner` = inneres Band.
  */
-export function installTreeFade(material: THREE.Material, uniform: TreeFadeUniform, role: TreeFadeRole): void {
+export function installTreeFade(material: THREE.Material, uniform: TreeFadeUniform, role: TreeFadeRole, inner?: TreeFadeUniform): void {
+  if (role === 'mid' && !inner) throw new Error('Mittelstufe braucht das innere Übergangsband');
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
     shader.uniforms.uTreeFade = uniform;
+    if (inner) shader.uniforms.uTreeFadeIn = inner;
     const center = role === 'billboard' ? 'bbCenter' : '( modelMatrix * instanceMatrix[ 3 ] ).xyz';
+    const innerDeclarations = role === 'mid' ? '\nuniform vec2 uTreeFadeIn;\nvarying float vTreeFadeIn;' : '';
+    const innerAmount =
+      role === 'mid'
+        ? `
+float tfInAmount = clamp( ( distance( cameraPosition, ${center} ) - uTreeFadeIn.x ) / ( uTreeFadeIn.y - uTreeFadeIn.x ), 0.0, 1.0 );
+vTreeFadeIn = tfInAmount * tfInAmount * ( 3.0 - 2.0 * tfInAmount );`
+        : '';
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uTreeFade;\nvarying float vTreeFade;')
+      .replace('#include <common>', `#include <common>\nuniform vec2 uTreeFade;\nvarying float vTreeFade;${innerDeclarations}`)
       .replace(
         '#include <fog_vertex>',
         `#include <fog_vertex>
 float tfAmount = clamp( ( distance( cameraPosition, ${center} ) - uTreeFade.x ) / ( uTreeFade.y - uTreeFade.x ), 0.0, 1.0 );
-vTreeFade = tfAmount * tfAmount * ( 3.0 - 2.0 * tfAmount );`,
+vTreeFade = tfAmount * tfAmount * ( 3.0 - 2.0 * tfAmount );${innerAmount}`,
       );
-    const verdict = role === 'billboard' ? 'if ( vTreeFade <= tfNoise ) discard;' : 'if ( vTreeFade > tfNoise ) discard;';
+    const verdict =
+      role === 'billboard'
+        ? 'if ( vTreeFade <= tfNoise ) discard;'
+        : role === 'mid'
+          ? 'if ( vTreeFadeIn <= tfNoise || vTreeFade > tfNoise ) discard;'
+          : 'if ( vTreeFade > tfNoise ) discard;';
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vTreeFade;')
+      .replace('#include <common>', `#include <common>\nvarying float vTreeFade;${role === 'mid' ? '\nvarying float vTreeFadeIn;' : ''}`)
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>

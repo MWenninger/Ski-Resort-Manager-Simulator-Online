@@ -23,12 +23,12 @@ describe('Mittelstation: Zone und Treppe', () => {
     }
   });
 
-  it('die gespiegelte Zone liegt rechts neben der Treppe, nie über der Station', () => {
+  it('die Reihe der Mittelstation liegt rechts neben der Rampe, nie über der Station', () => {
     for (const type of CABLE_TYPES) {
       const layout = queueZoneLayout(type, 'middle');
       const path = queueZonePath(type, 'middle');
-      expect(layout.mirrored).toBe(true);
-      // Alle Punkte der Gassen liegen rechts der Stationsmitte (kleinste Seite > Wandmitte).
+      expect(layout.columnSide).toBeGreaterThan(STATION_SPECS[type].width / 2);
+      // Alle Punkte der Reihe liegen rechts der Stationsmitte (kleinste Seite > Wandmitte).
       for (let i = 0; i < path.points.length; i++) {
         const d = path.cumulative[i] ?? 0;
         const inLane = path.sections.some((s) => s.kind === 'lane' && d >= s.from && d <= s.to);

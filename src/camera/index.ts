@@ -8,6 +8,7 @@
 // Rücktaste = letzten Pistenpunkt entfernen. Pisten-Werkzeug im Freihand-Modus: Ziehen mit der linken Taste zeichnet.
 import { closeOpenPanel } from '../ui/panel-manager';
 import type { ViewFactory } from '../app/view';
+import { downhillHeading } from './drive-heading';
 import { CameraInput, type InputHandlers } from './input';
 import { cancelOrToolOff as cancelOrToolOffRule, doubleClickFinishes, keyAction } from './keys';
 import { ToolOverlay } from './overlay';
@@ -15,8 +16,9 @@ import { BuildGhost } from './ghost';
 import { PreviewScheduler } from './preview-scheduler';
 import { keyAxis, RigController } from './rig-controller';
 import { bindBuildToasts, GarageRangeFeedback, outcomeToast } from './tool-feedback';
+import { metersPerPixel } from './pick-radius';
 import { ToolController, type ToolOutcome } from './tool-machine';
-import type { ToolPreview } from './tool-preview';
+import type { ToolHost, ToolPreview } from './tool-preview';
 
 /** Längste Bildzeit, die in die Kamerabewegung eingeht (nach Tab-Wechsel o. Ä.). */
 const MAX_FRAME_SECONDS = 0.1;
@@ -29,7 +31,20 @@ export const createCameraView: ViewFactory = (ctx) => {
   // Start: Parkplatz (bzw. Ankunftsort) sichtbar im unteren Bilddrittel, darüber der Berg.
   const rig = new RigController(terrain, camera, canvas, game.state.parking?.position ?? terrain.arrival);
 
-  const controller = new ToolController(game);
+  // Host der Werkzeuge: das Spiel plus die Bildschirm-Auflösung am Geländepunkt (für bildschirmrelative Pick-Radien).
+  const toolHost: ToolHost = {
+    get state() {
+      return game.state;
+    },
+    terrain,
+    quote: (command) => game.quote(command),
+    execute: (command) => game.execute(command),
+    metersPerPixelAt: (point) => {
+      const distance = Math.hypot(camera.position.x - point.x, camera.position.y - terrain.heightAt(point.x, point.z), camera.position.z - point.z);
+      return metersPerPixel(distance, canvas.clientHeight, camera.fov);
+    },
+  };
+  const controller = new ToolController(toolHost);
   controller.setConfirmations(true);
   controller.setTool(tools.active);
   controller.setLiftOptions(tools.liftOptions);
@@ -57,6 +72,12 @@ export const createCameraView: ViewFactory = (ctx) => {
       });
       return;
     }
+    if (outcome.kind === 'drive') {
+      // Werkzeug „Fahren“: Fahrmodus an der Klickstelle starten, Blick bergab; das Werkzeug schaltet sich dabei aus.
+      tools.set('none');
+      ctx.drive.enter({ x: outcome.x, z: outcome.z, heading: downhillHeading(terrain, outcome.x, outcome.z) });
+      return;
+    }
     if (outcome.kind === 'selected') {
       tools.select(outcome.target ? { kind: outcome.target.kind, id: outcome.target.id } : null);
       return;
@@ -66,6 +87,9 @@ export const createCameraView: ViewFactory = (ctx) => {
     if (message) overlay.toast(message.text, message.kind);
   };
 
+  // Nur im Entwicklungsserver: die Haken `__grafik.go` stellen die Kamera sofort auf feste Punkte (app/dev-hooks.ts).
+  const offJump = import.meta.env.DEV ? ctx.cameraJump.register((goal) => rig.jumpTo({ ...goal })) : null;
+
   const unsubscribeToasts = bindBuildToasts(game, (text, kind) => overlay.toast(text, kind));
 
   /** Escape bzw. Rechtsklick: laufende Eingabe abbrechen, sonst Werkzeug ausschalten. */
@@ -74,11 +98,11 @@ export const createCameraView: ViewFactory = (ctx) => {
   };
 
   const handlers: InputHandlers = {
-    drag: (dx, dy) => rig.drag(dx, dy),
-    rotateDrag: (dx, dy) => rig.rotateDrag(dx, dy),
-    wheel: (delta, x, y) => rig.wheel(delta, x, y),
+    drag: (dx, dy) => { if (!ctx.drive.active) rig.drag(dx, dy); },
+    rotateDrag: (dx, dy) => { if (!ctx.drive.active) rig.rotateDrag(dx, dy); },
+    wheel: (delta, x, y) => { if (!ctx.drive.active) rig.wheel(delta, x, y); },
     click(x, y) {
-      if (confirming) return;
+      if (confirming || ctx.drive.active) return;
       const ground = rig.groundAt(x, y);
       if (!ground) return;
       showOutcome(controller.click(ground));
@@ -149,7 +173,7 @@ export const createCameraView: ViewFactory = (ctx) => {
     },
   };
 
-  const input = new CameraInput(canvas, ctx.modalOpen, handlers, () => tools.active !== 'none', () => tools.active === 'terraform' || (tools.active === 'piste' && tools.pisteOptions.drawMode === 'freehand'));
+  const input = new CameraInput(canvas, () => ctx.modalOpen() || ctx.drive.active, handlers, () => tools.active !== 'none', () => tools.active === 'terraform' || (tools.active === 'piste' && tools.pisteOptions.drawMode === 'freehand'));
 
   const updateCursor = (): void => {
     canvas.style.cursor = tools.active === 'none' ? '' : 'crosshair';
@@ -223,6 +247,7 @@ export const createCameraView: ViewFactory = (ctx) => {
     },
 
     dispose() {
+      offJump?.();
       unsubscribeToasts();
       offTools();
       offLiftOptions();

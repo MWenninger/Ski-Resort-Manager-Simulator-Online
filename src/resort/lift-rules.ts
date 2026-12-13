@@ -122,6 +122,14 @@ export const UPGRADE_TRADE_IN_RATE = 0.4;
 export const LIFT_MIN_HEIGHT_DIFF = 10;
 /** Größtes Gefälle am Standort einer Station (0.6 = 60 %). Das Gelände ist steil; bei 35 % gab es kaum Bauplätze. */
 export const LIFT_MAX_STATION_SLOPE = 0.6;
+/**
+ * Herrichtung der Seilbahnstationen (`station-leveling.ts`): höchste Aufschüttung (m) auf der ebenen
+ * Fläche unter Halle, Anstell-Zone und Rampe. Würde der Ausgleich mehr verlangen, rückt die Ebene tiefer (mehr Einschnitt):
+ * auf steilen Hängen ein Einschnitt bergseitig und nur ein kleiner Damm talseitig.
+ */
+export const STATION_MAX_FILL = 5;
+/** Tiefster Einschnitt (m) auf der ebenen Fläche; verlangt der Hang mehr, wird die Station nicht hergerichtet. */
+export const STATION_MAX_CUT = 30;
 /** Steilheitsaufschlag (nur Sessel und Gondel): ab dieser Trassensteigung ... */
 export const STEEP_SURCHARGE_FROM = 0.6;
 /** ... steigt der Seilanteil des Preises um diesen Anteil je 0.1 Steigung (0.1 = 10 %). */

@@ -2,6 +2,7 @@
 // unabhängig fest. Dieser Test hält beide zusammen (wie `hut-models.test.ts` es für Hütten tut).
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { GARAGE_DEPTH, GARAGE_PIER, GARAGE_WIDTH, garageBayWidth } from '../core/building-dims';
 import type { Garage } from '../core/state';
 import { createFixtureTerrain } from '../core/testing/fixture';
 import { computeClearing, placeTrees, TreeIndex } from '../terrain/trees';
@@ -24,33 +25,39 @@ function measuredClearingRadius(): { lo: number; hi: number } {
 }
 
 describe('Garage: Modell und Rodung', () => {
-  it('die Halle (mit Vergrößerung) liegt innerhalb des Rodungsradius und füllt ihn zu mindestens 70 %', () => {
+  it('Halle und Raupen vor den Toren liegen innerhalb des Rodungsradius, der nicht viel größer ist', () => {
     const resources = createGarageResources();
     const visual = createGarageVisual(garage, createFixtureTerrain(), resources);
     const scale = visual.group.scale.x;
     resources.hall.computeBoundingBox();
     const box = resources.hall.boundingBox as THREE.Box3;
-    const reach = Math.max(Math.hypot(box.min.x, box.min.z), Math.hypot(box.max.x, box.min.z), Math.hypot(box.min.x, box.max.z), Math.hypot(box.max.x, box.max.z)) * scale;
+    const hallReach = Math.max(Math.hypot(box.min.x, box.min.z), Math.hypot(box.max.x, box.min.z), Math.hypot(box.min.x, box.max.z), Math.hypot(box.max.x, box.max.z));
+    // Raupen vor den vier Toren (äußerstes Tor, Front der Raupe): sie dürfen ebenfalls nicht in Bäumen stehen.
+    resources.cat.computeBoundingBox();
+    const cat = resources.cat.boundingBox as THREE.Box3;
+    const outerBayX = GARAGE_WIDTH / 2 - GARAGE_PIER - garageBayWidth() / 2;
+    const catReach = Math.hypot(outerBayX + cat.max.x, GARAGE_DEPTH / 2 + 3.3 + cat.max.z);
+    const reach = Math.max(hallReach, catReach) * scale;
     const { lo, hi } = measuredClearingRadius();
     expect(lo).toBeGreaterThan(0);
     expect(Number.isFinite(hi)).toBe(true);
-    // Der Radius R liegt zwischen lo und hi (Baumabstand ~ 1 m): die weiteste Ecke passt hinein, der Radius ist nicht viel größer.
+    // Der Radius R liegt zwischen lo und hi (Baumabstand ~ 1 m): die weiteste Ecke passt hinein, der Rand ist höchstens rund 5 m breit.
     expect(reach).toBeLessThanOrEqual(hi);
-    expect(lo / reach).toBeLessThanOrEqual(1.4);
+    expect(lo - reach).toBeLessThanOrEqual(5);
     visual.dispose();
     resources.dispose();
   });
 
-  it('die Halle ist rund 40 × 20 m groß (Vergrößerung 2,2 gegen den Entwurf 18 × 9 m)', () => {
+  it('die Halle ist rund 22 × 10 m groß (Skala 1,0: der Entwurf ist die echte Größe)', () => {
     const resources = createGarageResources();
     const visual = createGarageVisual(garage, createFixtureTerrain(), resources);
-    expect(visual.group.scale.x).toBeCloseTo(2.2, 9);
+    expect(visual.group.scale.x).toBeCloseTo(1, 9);
     resources.hall.computeBoundingBox();
     const size = (resources.hall.boundingBox as THREE.Box3).getSize(new THREE.Vector3());
-    expect(size.x * visual.group.scale.x).toBeGreaterThan(36);
-    expect(size.x * visual.group.scale.x).toBeLessThan(44);
-    expect(size.z * visual.group.scale.z).toBeGreaterThan(18);
-    expect(size.z * visual.group.scale.z).toBeLessThan(24);
+    expect(size.x * visual.group.scale.x).toBeGreaterThan(21);
+    expect(size.x * visual.group.scale.x).toBeLessThan(25);
+    expect(size.z * visual.group.scale.z).toBeGreaterThan(9);
+    expect(size.z * visual.group.scale.z).toBeLessThan(12);
     visual.dispose();
     resources.dispose();
   });

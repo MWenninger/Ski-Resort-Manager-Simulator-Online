@@ -59,19 +59,52 @@ export const buildLiftHandler: CommandHandler<'buildLift'> = {
 };
 
 /**
- * Steile Stationshänge: Gelände unter den Stationen des neuen Lifts ebnen, wo Deck oder Fahrzeuge sonst
- * im Hang steckten (station-leveling.ts). Im Baupreis enthalten (kein `terrainShaped`, keine Buchung); ist Ebnen nicht möglich,
- * bleibt das Gelände, wie es ist. `commitTerrainDeltas` meldet `terrainChanged` (Kacheln, Wald, Netz der Gäste).
+ * Was die Herrichtung beim Bau eines Lifts an der Änderungsschicht geändert hat: die alten Werte der betroffenen Rasterpunkte
+ * (0 = vorher unverändert) und die Revision danach. Rückgängig (undo.ts) setzt sie zurück. Nur im Speicher, nicht im Zustand
+ * (wie die Merkinformation des Rückgängig); je Spielstand höchstens ein Eintrag.
+ */
+export interface LiftLevelingRecord {
+  readonly liftId: string;
+  readonly revision: number;
+  readonly previous: Readonly<Record<string, number>>;
+}
+export const liftLevelingRecords = new WeakMap<object, LiftLevelingRecord>();
+
+/**
+ * Herrichtung des Geländes unter den Stationen des neuen Lifts (station-leveling.ts): ebene Fläche mit Einschnitt und
+ * kleiner Aufschüttung. Im Baupreis enthalten (kein `terrainShaped`, keine Buchung); ist sie nicht möglich, bleibt das Gelände,
+ * wie es ist. `commitTerrainDeltas` meldet `terrainChanged` (Kacheln, Wald, Netz der Gäste).
  */
 function levelNewLift(ctx: SimContext, liftId: string): void {
+  liftLevelingRecords.delete(ctx.state);
   const lift = ctx.state.lifts.find((l) => l.id === liftId);
   if (!lift) return;
   const leveling = planLiftLeveling(ctx.terrain, ctx.state, lift);
   if (Object.keys(leveling.changes).length === 0) return;
+  const before = ctx.state.terrain.deltas;
+  const previous: Record<string, number> = {};
+  for (const key of Object.keys(leveling.changes)) previous[key] = before[key] ?? 0;
   const result = commitTerrainDeltas(ctx, leveling.changes);
   if (!result.ok) return;
+  liftLevelingRecords.set(ctx.state, { liftId, revision: ctx.state.terrain.revision, previous });
   const bounds = deltaBounds(leveling.changes);
   if (bounds) refreshPisteDifficulties(ctx.terrain, ctx.state, bounds);
+}
+
+/**
+ * Rückgängig eines Liftbaus: die Herrichtung zurücknehmen, wenn sie zu diesem Lift gehört und die Schicht seither unverändert
+ * ist. Liefert, ob etwas zurückgesetzt wurde.
+ */
+export function revertLiftLeveling(ctx: SimContext, liftId: string): boolean {
+  const record = liftLevelingRecords.get(ctx.state);
+  if (!record || record.liftId !== liftId) return false;
+  liftLevelingRecords.delete(ctx.state);
+  if (ctx.state.terrain.revision !== record.revision) return false;
+  const result = commitTerrainDeltas(ctx, record.previous, 'set');
+  if (!result.ok) return false;
+  const bounds = deltaBounds(record.previous);
+  if (bounds) refreshPisteDifficulties(ctx.terrain, ctx.state, bounds);
+  return true;
 }
 
 /** Ausbau (chair4 → chair6/chair8, chair6 → chair8): Kapazität und Tempo aus LIFT_TYPE_SPECS, Strecke und Zählung bleiben. */

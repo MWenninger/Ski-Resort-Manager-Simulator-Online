@@ -2,6 +2,7 @@
 // baut nur dann neu und bewegt die Sessel in jedem Bild (auf der Anzeigeuhr ctx.display). Dazu die Verbindungsstellen zwischen Lift und Piste
 // am Boden (grün verbunden, rot knapp zu weit; Logik in src/core/connect.ts).
 import * as THREE from 'three';
+import { getSettings, onSettingsChange, qualityProfile, type Quality } from '../app/settings';
 import type { ViewFactory } from '../app/view';
 import { connectionLinks } from '../core/connect';
 import { villageZone } from '../core/hotel';
@@ -9,6 +10,7 @@ import { parkingGuestCount } from '../core/parking';
 import type { Garage, Hotel, Hut, Id, Lift, LiftType, Piste } from '../core/state';
 import { createPermanentConnectionLines } from '../render/connection-render';
 import { SyncSet } from '../render/sync-set';
+import { createQualityMaterial } from '../render/surface-material';
 import { PisteOverloadLabels } from './piste-labels';
 import { conditionLevel, pisteCondition } from '../core/piste-condition';
 import { createPisteShapeKey } from './piste-shape';
@@ -17,9 +19,12 @@ import { createHotelResources, createHotelVisual, type HotelVisual } from './hot
 import { HotelLabel } from './hotel-label';
 import { createHutResources, createHutVisual, type HutVisual } from './hut-render';
 import { createLiftResources, createLiftVisual, type LiftVisual } from './lift-render';
+import type { LiftDetailRanges } from './lift-lod';
 import { ParkingLabel } from './parking-label';
 import { createParkingVisual } from './parking-render';
-import { createPisteMaterial, createPisteVisual, type PisteVisual } from './piste-render';
+import { meshHeightAt } from '../terrain/mesh-grid';
+import { chooseLayer } from './piste-layers';
+import { createPisteMaterial, createPisteVisual, PISTE_LAYERS, pisteRenderOrder, type GroundHeight, type PisteVisual } from './piste-render';
 import { VillageView } from './village-render';
 import { UsageLabels } from './usage-labels';
 
@@ -69,7 +74,19 @@ export const createResortView: ViewFactory = (ctx) => {
   ctx.scene.add(root);
 
   const liftResources = createLiftResources();
-  const pisteMaterial = createPisteMaterial();
+  // Detailstufen der Lifte (W1L-b): Reichweiten aus dem Qualitätsprofil, bei Änderung der Einstellung sofort.
+  const liftRanges = (quality: Quality): LiftDetailRanges => {
+    const profile = qualityProfile(quality);
+    return { near: profile.liftNearRange, mid: profile.liftMidRange };
+  };
+  let liftDetail = liftRanges(getSettings().quality);
+  const offSettings = onSettingsChange((settings) => {
+    liftDetail = liftRanges(settings.quality);
+  });
+  // Je Überlagerungs-Ebene ein Pistenmaterial (W2a: stärkerer polygonOffset statt Höhenstapel).
+  const pisteMaterials = Array.from({ length: PISTE_LAYERS }, (_, layer) => createQualityMaterial((kind) => createPisteMaterial(kind, layer)));
+  // Pisten liegen auf der GEZEICHNETEN Bodenfläche: dieselbe Höhe wie Boden-Kacheln und Fahrphysik (Fein-Bereich im Fahrmodus).
+  const groundAt: GroundHeight = (x, z) => (ctx.drive.groundHeight ? ctx.drive.groundHeight(x, z) : meshHeightAt(ctx.terrain, x, z));
   const hutResources = createHutResources();
   const garageResources = createGarageResources();
   const hotelResources = createHotelResources();
@@ -80,7 +97,6 @@ export const createResortView: ViewFactory = (ctx) => {
   /** Kennung von Liften und Pisten, zu der die Verbindungslinien zuletzt berechnet wurden. */
   let connectionKey = '';
   const rendererSize = new THREE.Vector2();
-  let pisteCounter = 0;
   /** Form der gezeichneten Pisten (Breite, Punkte): geänderte Pisten werden neu gezeichnet. */
   const pisteShapes = new Map<Id, string>();
   // Die Zustandsstufe gehört dazu: wechselt sie, wird das Band neu gezeichnet (nicht bei jeder Zahl).
@@ -93,13 +109,39 @@ export const createResortView: ViewFactory = (ctx) => {
     // Ausgebaute Lifte (anderer Typ) neu zeichnen.
     isStale: (lift, visual) => visual.type !== lift.type,
   });
-  const pistes = new SyncSet<Piste, PisteVisual>({
+  /** Überlagerungs-Ebene je gezeichneter Piste: überdeckende Bänder bekommen verschiedene Ebenen (`chooseLayer`). */
+  const pisteLayers = new WeakMap<PisteVisual, number>();
+  /** Gezeichnete Pisten mit ihrer Ebene (Zustand beim Zeichnen), Grundlage für `chooseLayer`. */
+  const drawnPistes = (): { piste: Piste; layer: number }[] => {
+    const list: { piste: Piste; layer: number }[] = [];
+    for (const other of state.pistes) {
+      const visual = pistes.get(other.id);
+      const layer = visual ? pisteLayers.get(visual) : undefined;
+      if (layer !== undefined) list.push({ piste: other, layer });
+    }
+    return list;
+  };
+  const pistes: SyncSet<Piste, PisteVisual> = new SyncSet<Piste, PisteVisual>({
     create: (piste) => {
       pisteShapes.set(piste.id, shapeOf(piste));
-      return createPisteVisual(piste, ctx.terrain, pisteMaterial, pisteCounter++);
+      const layer = chooseLayer(piste, drawnPistes(), PISTE_LAYERS);
+      const visual = createPisteVisual(piste, ctx.terrain, pisteMaterials[layer]!.current, groundAt);
+      visual.mesh.renderOrder = pisteRenderOrder(layer);
+      pisteLayers.set(visual, layer);
+      return visual;
     },
     attach: (visual) => root.add(visual.mesh),
     isStale: (piste) => pisteShapes.get(piste.id) !== shapeOf(piste),
+  });
+  // Qualitätswechsel: bestehende Pistenbänder bekommen das Material der neuen Stufe.
+  const offPisteSwaps = pisteMaterials.map((quality, layer) =>
+    quality.onSwap((material) => {
+      for (const visual of pistes.values()) if (pisteLayers.get(visual) === layer) visual.mesh.material = material;
+    }),
+  );
+  // Fein-Bereich gewechselt (Fahrmodus): Bandhöhen dort im selben Bild auf die neue Bodenfläche setzen.
+  const offGround = ctx.drive.onGroundChange((regions) => {
+    for (const visual of pistes.values()) visual.resample(groundAt, regions);
   });
   const huts = new SyncSet<Hut, HutVisual>({
     create: (hut) => createHutVisual(hut, ctx.terrain, hutResources),
@@ -176,13 +218,16 @@ export const createResortView: ViewFactory = (ctx) => {
     applyShadows();
   };
 
-  /** Schatten: Lifte, Hütten und Garagen werfen welche; Pisten empfangen sie. Einmal je Objekt. */
+  /**
+   * Schatten: Lifte, Hütten und Garagen werfen welche; Pisten empfangen sie. Einmal je Objekt. Teile mit
+   * `userData.noShadow` (vereinfachte Lift-Stufen, W1L-b) werfen keinen.
+   */
   const shadowed = new WeakSet<THREE.Object3D>();
   const markShadows = (object: THREE.Object3D, cast: boolean, receive: boolean): void => {
     if (shadowed.has(object)) return;
     shadowed.add(object);
     object.traverse((child) => {
-      child.castShadow = cast;
+      child.castShadow = cast && child.userData.noShadow !== true;
       child.receiveShadow = receive;
     });
   };
@@ -201,10 +246,33 @@ export const createResortView: ViewFactory = (ctx) => {
       ctx.renderer.getSize(rendererSize);
       connectionLines.setResolution(rendererSize.x, rendererSize.y);
       // Fahrzeuge laufen auf der Anzeigeuhr, nicht auf state.time: bei 1× ruhig, Pause hält sie an.
-      for (const visual of lifts.values()) visual.update(ctx.display.time);
+      // Sessel und Gondeln wachsen mit dem Kameraabstand wie die Gäste (um denselben Seilanker, `scale-by-distance`).
+      const camera = ctx.camera as typeof ctx.camera | undefined;
+      const view = camera
+        ? {
+            cameraPosition: camera.position,
+            projectionScaleY: camera.projectionMatrix?.elements[5] ?? 1,
+            viewportHeightPx: ctx.renderer?.domElement?.clientHeight || 900,
+            detail: liftDetail,
+            realScale: ctx.drive?.eyeView === true,
+          }
+        : undefined;
+      for (const visual of lifts.values()) visual.update(ctx.display.time, view);
+      // Stufe der Parkplatz-Autos nach dem Kamerastandort (W1L-c).
+      if (camera) {
+        const { x, y, z } = camera.position;
+        parkingVisual.setViewpoint(x, y, z);
+        // Fernstufe der Gebäude: ein Abstand und ein Vergleich je Gebäude.
+        for (const visual of huts.values()) visual.setViewpoint(x, y, z);
+        for (const visual of garages.values()) visual.setViewpoint(x, y, z);
+        for (const visual of hotels.values()) visual.setViewpoint(x, y, z);
+      }
       parkingVisual.animate(ctx.display.time, ctx.game.state.economy.arrivalsPerHour);
     },
     dispose() {
+      offSettings();
+      for (const off of offPisteSwaps) off();
+      offGround();
       offTerrain();
       disposeAll();
       parkingVisual.dispose();
@@ -215,7 +283,7 @@ export const createResortView: ViewFactory = (ctx) => {
       hutResources.dispose();
       root.removeFromParent();
       liftResources.dispose();
-      pisteMaterial.dispose();
+      for (const material of pisteMaterials) material.dispose();
     },
   };
 };

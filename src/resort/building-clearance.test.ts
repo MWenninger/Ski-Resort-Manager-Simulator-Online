@@ -1,5 +1,6 @@
 // Grenzwerte der Gebäudeabstände von beiden Seiten und Landprüfung in den Bauregeln selbst.
 import { describe, expect, it } from 'vitest';
+import { BUILDING_CLEARANCE, PARKING_CLEARANCE } from '../core/building-rules';
 import { distanceToParking, createParking, parkingBounds } from '../core/parking';
 import { createLand, LAND_NOT_OWNED, ownsPoint } from '../core/land';
 import { evaluateHotel, villageZone, VILLAGE_MARGIN } from '../core/hotel';
@@ -42,66 +43,75 @@ function world(extra: Partial<World> = {}): World {
 const SPOT: Vec2 = { x: 0, z: 340 };
 const at = (d: number): Vec2 => ({ x: SPOT.x - d, z: SPOT.z });
 const piste = (): Piste[] => [VALLEY_PISTE];
+// Grenzwerte aus der Tabelle (Maßstab Welle C1): knapp darunter abgelehnt, genau darauf erlaubt.
+const GH = BUILDING_CLEARANCE['garage|hut'];
+const HH = BUILDING_CLEARANCE['hut|hut'];
+const GG = BUILDING_CLEARANCE['garage|garage'];
+const HOH = BUILDING_CLEARANCE['hotel|hut'];
+const GOH = BUILDING_CLEARANCE['garage|hotel'];
+const OS = BUILDING_CLEARANCE['hotel|station'];
+const HS = BUILDING_CLEARANCE['hut|station'];
+const GS = BUILDING_CLEARANCE['garage|station'];
 
 describe('Gebäudeabstände: Grenzwerte, neu gegen bestehend', () => {
-  it('Hütte gegen Garage 44/45 m', () => {
-    expect(evaluateHut(terrain, world({ pistes: piste(), garages: [garage(at(44))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Garage' });
-    expect(evaluateHut(terrain, world({ pistes: piste(), garages: [garage(at(45))] }), SPOT).ok).toBe(true);
+  it('Hütte gegen Garage (Tabelle)', () => {
+    expect(evaluateHut(terrain, world({ pistes: piste(), garages: [garage(at(GH - 1))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Garage' });
+    expect(evaluateHut(terrain, world({ pistes: piste(), garages: [garage(at(GH))] }), SPOT).ok).toBe(true);
   });
 
-  it('Garage gegen Hütte 44/45 m (Gegenrichtung)', () => {
-    expect(evaluateGarage(terrain, world({ pistes: piste(), huts: [hut(at(44))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Hütte' });
-    expect(evaluateGarage(terrain, world({ pistes: piste(), huts: [hut(at(45))] }), SPOT).ok).toBe(true);
+  it('Garage gegen Hütte (Tabelle) (Gegenrichtung)', () => {
+    expect(evaluateGarage(terrain, world({ pistes: piste(), huts: [hut(at(GH - 1))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Hütte' });
+    expect(evaluateGarage(terrain, world({ pistes: piste(), huts: [hut(at(GH))] }), SPOT).ok).toBe(true);
   });
 
-  it('Hütte gegen Hütte 49/50 m und Garage gegen Garage 69/70 m', () => {
-    expect(evaluateHut(terrain, world({ pistes: piste(), huts: [hut(at(49))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer anderen Hütte' });
-    expect(evaluateHut(terrain, world({ pistes: piste(), huts: [hut(at(50))] }), SPOT).ok).toBe(true);
-    expect(evaluateGarage(terrain, world({ pistes: piste(), garages: [garage(at(69))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer anderen Garage' });
-    expect(evaluateGarage(terrain, world({ pistes: piste(), garages: [garage(at(70))] }), SPOT).ok).toBe(true);
+  it('Hütte gegen Hütte und Garage gegen Garage (Tabelle)', () => {
+    expect(evaluateHut(terrain, world({ pistes: piste(), huts: [hut(at(HH - 1))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer anderen Hütte' });
+    expect(evaluateHut(terrain, world({ pistes: piste(), huts: [hut(at(HH))] }), SPOT).ok).toBe(true);
+    expect(evaluateGarage(terrain, world({ pistes: piste(), garages: [garage(at(GG - 1))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer anderen Garage' });
+    expect(evaluateGarage(terrain, world({ pistes: piste(), garages: [garage(at(GG))] }), SPOT).ok).toBe(true);
   });
 
-  it('Hütte und Garage gegen Hotel 49/50 m', () => {
-    expect(evaluateHut(terrain, world({ pistes: piste(), hotels: [hotel(at(49))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einem Hotel' });
-    expect(evaluateHut(terrain, world({ pistes: piste(), hotels: [hotel(at(50))] }), SPOT).ok).toBe(true);
-    expect(evaluateGarage(terrain, world({ pistes: piste(), hotels: [hotel(at(49))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einem Hotel' });
-    expect(evaluateGarage(terrain, world({ pistes: piste(), hotels: [hotel(at(50))] }), SPOT).ok).toBe(true);
+  it('Hütte und Garage gegen Hotel (Tabelle)', () => {
+    expect(evaluateHut(terrain, world({ pistes: piste(), hotels: [hotel(at(HOH - 1))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einem Hotel' });
+    expect(evaluateHut(terrain, world({ pistes: piste(), hotels: [hotel(at(HOH))] }), SPOT).ok).toBe(true);
+    expect(evaluateGarage(terrain, world({ pistes: piste(), hotels: [hotel(at(GOH - 1))] }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einem Hotel' });
+    expect(evaluateGarage(terrain, world({ pistes: piste(), hotels: [hotel(at(GOH))] }), SPOT).ok).toBe(true);
   });
 
-  it('Hütte gegen Station 31/32 m, Garage gegen Station 44/45 m', () => {
+  it('Hütte gegen Station (Tabelle), Garage gegen Station (Tabelle)', () => {
     const station = (d: number): Lift[] => [lift({ x: SPOT.x - d, z: SPOT.z })];
-    expect(evaluateHut(terrain, world({ lifts: station(31) }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Station' });
-    expect(evaluateHut(terrain, world({ lifts: station(32) }), SPOT).ok).toBe(true);
-    expect(evaluateGarage(terrain, world({ lifts: station(44) }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Station' });
-    expect(evaluateGarage(terrain, world({ lifts: station(45) }), SPOT).ok).toBe(true);
+    expect(evaluateHut(terrain, world({ lifts: station(HS - 1) }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Station' });
+    expect(evaluateHut(terrain, world({ lifts: station(HS) }), SPOT).ok).toBe(true);
+    expect(evaluateGarage(terrain, world({ lifts: station(GS - 1) }), SPOT)).toMatchObject({ ok: false, reason: 'Zu nah an einer Station' });
+    expect(evaluateGarage(terrain, world({ lifts: station(GS) }), SPOT).ok).toBe(true);
   });
 
-  it('Hütte gegen Parkplatz 19/20 m, Garage gegen Parkplatz 44/45 m', () => {
+  it('Hütte gegen Parkplatz (Tabelle), Garage gegen Parkplatz (Tabelle)', () => {
     const parking = createParking({ x: 300, z: 300 });
     const edge = parkingBounds(parking);
     const z = (edge.z0 + edge.z1) / 2;
     const spot = (d: number): Vec2 => ({ x: edge.x0 - d, z });
-    expect(distanceToParking(parking, spot(20))).toBeCloseTo(20);
+    expect(distanceToParking(parking, spot(PARKING_CLEARANCE.hut))).toBeCloseTo(PARKING_CLEARANCE.hut);
     // Anker für die Hütte: eine Station 40 m seitlich (weit genug weg, höchstens 60 m).
     const anchor = (p: Vec2): Lift[] => [lift({ x: p.x, z: p.z + 40 })];
-    expect(evaluateHut(terrain, world({ parking, lifts: anchor(spot(19)) }), spot(19))).toMatchObject({ ok: false, reason: 'Nicht auf dem Parkplatz' });
-    expect(evaluateHut(terrain, world({ parking, lifts: anchor(spot(20)) }), spot(20)).ok).toBe(true);
-    expect(evaluateGarage(terrain, world({ parking }), spot(44))).toMatchObject({ ok: false, reason: 'Zu nah am Parkplatz' });
-    expect(evaluateGarage(terrain, world({ parking }), spot(45)).ok).toBe(true);
+    expect(evaluateHut(terrain, world({ parking, lifts: anchor(spot(PARKING_CLEARANCE.hut - 1)) }), spot(PARKING_CLEARANCE.hut - 1))).toMatchObject({ ok: false, reason: 'Nicht auf dem Parkplatz' });
+    expect(evaluateHut(terrain, world({ parking, lifts: anchor(spot(PARKING_CLEARANCE.hut)) }), spot(PARKING_CLEARANCE.hut)).ok).toBe(true);
+    expect(evaluateGarage(terrain, world({ parking }), spot(PARKING_CLEARANCE.garage - 1))).toMatchObject({ ok: false, reason: 'Zu nah am Parkplatz' });
+    expect(evaluateGarage(terrain, world({ parking }), spot(PARKING_CLEARANCE.garage)).ok).toBe(true);
   });
 
-  it('Hotel gegen Hütte, Garage 49/50 m und gegen Station 44/45 m', () => {
+  it('Hotel gegen Hütte, Garage (Tabelle) und gegen Station (Tabelle)', () => {
     const parking = createParking({ x: 400, z: 300 });
     const spot: Vec2 = { x: -100, z: 300 };
     const side = (d: number): Vec2 => ({ x: spot.x + d, z: spot.z });
     const base = (extra: Partial<World>): World => world({ parking, ...extra });
     expect(evaluateHotel(terrain, base({}), spot).ok).toBe(true);
-    expect(evaluateHotel(terrain, base({ huts: [hut(side(49))] }), spot)).toMatchObject({ ok: false, reason: 'Zu nah an einer Hütte' });
-    expect(evaluateHotel(terrain, base({ huts: [hut(side(50))] }), spot).ok).toBe(true);
-    expect(evaluateHotel(terrain, base({ garages: [garage(side(49))] }), spot)).toMatchObject({ ok: false, reason: 'Zu nah an einer Garage' });
-    expect(evaluateHotel(terrain, base({ garages: [garage(side(50))] }), spot).ok).toBe(true);
-    expect(evaluateHotel(terrain, base({ lifts: [lift(side(44))] }), spot)).toMatchObject({ ok: false, reason: 'Zu nah an einer Station' });
-    expect(evaluateHotel(terrain, base({ lifts: [lift(side(45))] }), spot).ok).toBe(true);
+    expect(evaluateHotel(terrain, base({ huts: [hut(side(HOH - 1))] }), spot)).toMatchObject({ ok: false, reason: 'Zu nah an einer Hütte' });
+    expect(evaluateHotel(terrain, base({ huts: [hut(side(HOH))] }), spot).ok).toBe(true);
+    expect(evaluateHotel(terrain, base({ garages: [garage(side(GOH - 1))] }), spot)).toMatchObject({ ok: false, reason: 'Zu nah an einer Garage' });
+    expect(evaluateHotel(terrain, base({ garages: [garage(side(GOH))] }), spot).ok).toBe(true);
+    expect(evaluateHotel(terrain, base({ lifts: [lift(side(OS - 1))] }), spot)).toMatchObject({ ok: false, reason: 'Zu nah an einer Station' });
+    expect(evaluateHotel(terrain, base({ lifts: [lift(side(OS))] }), spot).ok).toBe(true);
   });
 });
 
@@ -110,13 +120,13 @@ describe('Gebäudeabstände: Grenzwerte, Station neu gegen bestehendes Gebäude'
   const near = (d: number): Vec2 => ({ x: d, z: 250 });
   const quote = (buildings: Parameters<typeof evaluateLift>[3]): ReturnType<typeof evaluateLift> => evaluateLift(terrain, [], request, buildings);
 
-  it('Station gegen Hütte 31/32 m, Garage 44/45 m, Hotel 44/45 m', () => {
-    expect(quote({ huts: [hut(near(31))] })).toMatchObject({ ok: false, reason: 'Zu nah an einer Hütte' });
-    expect(quote({ huts: [hut(near(32))] }).ok).toBe(true);
-    expect(quote({ garages: [garage(near(44))] })).toMatchObject({ ok: false, reason: 'Zu nah an einer Garage' });
-    expect(quote({ garages: [garage(near(45))] }).ok).toBe(true);
-    expect(quote({ hotels: [hotel(near(44))] })).toMatchObject({ ok: false, reason: 'Zu nah an einem Hotel' });
-    expect(quote({ hotels: [hotel(near(45))] }).ok).toBe(true);
+  it('Station gegen Hütte, Garage, Hotel (Tabelle)', () => {
+    expect(quote({ huts: [hut(near(HS - 1))] })).toMatchObject({ ok: false, reason: 'Zu nah an einer Hütte' });
+    expect(quote({ huts: [hut(near(HS))] }).ok).toBe(true);
+    expect(quote({ garages: [garage(near(GS - 1))] })).toMatchObject({ ok: false, reason: 'Zu nah an einer Garage' });
+    expect(quote({ garages: [garage(near(GS))] }).ok).toBe(true);
+    expect(quote({ hotels: [hotel(near(OS - 1))] })).toMatchObject({ ok: false, reason: 'Zu nah an einem Hotel' });
+    expect(quote({ hotels: [hotel(near(OS))] }).ok).toBe(true);
   });
 });
 

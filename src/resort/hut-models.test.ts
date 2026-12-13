@@ -57,15 +57,15 @@ describe('Hütten-Modelle (ein festes Modell je Typ und Stufe)', () => {
       const box = bounds(resources.partsFor(type, level).map((p) => p.geometry));
       const size = box.getSize(new THREE.Vector3());
       sizes.set(`${type}:${level}`, size);
-      // Oberhalb des Geländes: mindestens 3 m, höchstens 16 m (vor der Vergrößerung); Sockel reicht unter den Boden.
+      // Oberhalb des Geländes: mindestens 3 m, höchstens 16 m (Skala 1,0); Sockel reicht unter den Boden.
       expect(box.max.y, `${type}:${level}`).toBeGreaterThan(3);
       expect(box.max.y, `${type}:${level}`).toBeLessThan(16);
       expect(box.min.y, `${type}:${level}`).toBeLessThan(0);
-      // Grundfläche: baumfreier Radius liegt bei 70 bis 100 % der weitesten Ecke (nach der Vergrößerung).
+      // Grundfläche: der baumfreie Radius deckt die weiteste Ecke ab und lässt höchstens rund 5 m Kronenrand (Reichweite + ca. 3 m).
       const reach = Math.max(Math.hypot(box.min.x, box.min.z), Math.hypot(box.max.x, box.min.z), Math.hypot(box.min.x, box.max.z), Math.hypot(box.max.x, box.max.z));
       const ratio = hutClearingRadius(type, level) / (reach * HUT_SCALE);
-      expect(ratio, `${type}:${level}`).toBeGreaterThan(0.7);
-      expect(ratio, `${type}:${level}`).toBeLessThanOrEqual(1);
+      expect(ratio, `${type}:${level}`).toBeGreaterThanOrEqual(1);
+      expect(hutClearingRadius(type, level) - reach * HUT_SCALE, `${type}:${level}`).toBeLessThanOrEqual(5);
       // Terrasse oder Veranda ragen nach vorn (+z) mehr als nach hinten.
       expect(box.max.z, `${type}:${level}`).toBeGreaterThan(Math.abs(box.min.z));
     }

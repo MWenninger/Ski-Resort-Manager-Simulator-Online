@@ -61,11 +61,15 @@ export const NO_SPEED_RIDE_SECONDS = 1e7;
 export const MIN_SKI_SPEED = 1;
 /** Gäste ohne Möglichkeit schauen sich so weit um (m), bevor sie gehen. */
 export const BROWSE_DISTANCE = 30;
-/** Aufstellung der Schlange: Gäste pro Reihe, Reihenabstand, Abstand der ersten Reihe zur Station, Seitenabstand. */
+/**
+ * Aufstellung der Schlange auf echte Abstände (Maßstab, Welle C1): Gäste pro Reihe (fünf nebeneinander, 3,5 m breit),
+ * Reihenabstand 1,0 m (Wartende dicht hintereinander), Abstand der ersten Reihe zur Station 3,5 m, Seitenabstand 0,7 m.
+ * Das Ende einer Schlange mit 100 Wartenden liegt damit rund 24 m (vorher 59 m) vor der Station.
+ */
 export const QUEUE_ROW = 5;
-export const QUEUE_ROW_SPACING = 2.5;
-export const QUEUE_START = 8;
-export const QUEUE_SIDE_SPACING = 1.6;
+export const QUEUE_ROW_SPACING = 1.0;
+export const QUEUE_START = 3.5;
+export const QUEUE_SIDE_SPACING = 0.7;
 /** Faktor auf das Gewicht der zuletzt gefahrenen Piste. */
 export const REPEAT_PISTE_WEIGHT = 0.4;
 /**
@@ -144,8 +148,12 @@ export const SATISFACTION_SMOOTHING = 900;
  * Spielraum der Hütten-Fenster, beide müssen gleich sein).
  */
 export const LANE_HALF_WIDTH_SHARE = 0.4;
-/** Platz eines Einkehrenden neben der Hütte: Abstand zur Hütte (m) mindestens MIN, dazu bis zu SPAN, fest je Gast. */
-export const HUT_SEAT_RADIUS_MIN = 5;
+/**
+ * Platz eines Einkehrenden neben der Hütte: Abstand zur Hüttenmitte (m) mindestens MIN, dazu bis zu SPAN, fest je Gast.
+ * MIN 10 liegt außerhalb des Grundrisses der größten Hütte (18 × 8 m, halbe Diagonale bis zur Ecke rund 9,9 m; Maßstab Welle C1,
+ * vorher 5 m bei 2,2-fach vergrößerten Hütten).
+ */
+export const HUT_SEAT_RADIUS_MIN = 10;
 export const HUT_SEAT_RADIUS_SPAN = 5;
 /** Hunger: erst nach so langer Zeit im Gebiet, und nur dieser Anteil der Gäste kehrt ein. */
 export const HUNGRY_AFTER = 45 * 60;

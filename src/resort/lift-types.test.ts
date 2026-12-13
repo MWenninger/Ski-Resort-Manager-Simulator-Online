@@ -459,17 +459,26 @@ describe('Anhöhe überqueren', () => {
     const entryPoint = path.points[entry];
     if (!exitPoint || !entryPoint) throw new Error('Ausfahrtspunkte fehlen');
     const half = STATION_LENGTH.chair4 / 2;
+    // Inzwischen steigt das Seil hinter der Hallenstirn zur Anstiegsstütze an (Luft dort mindestens wie am Ausfahrtspunkt);
+    // die Planung mit voller Luft und Entlastung läuft zwischen den Anstiegsstützen.
+    expect(path.riseSupports).toEqual([exit + 1, entry - 1]);
+    const riseOut = path.points[exit + 1];
+    const riseIn = path.points[entry - 1];
+    if (!riseOut || !riseIn) throw new Error('Anstiegsstützen fehlen');
     // Seil bleibt überall frei vom Gelände (dichte Stichprobe, feiner als die Planung)
     for (let i = exit + 1; i <= entry; i++) {
       const a = path.points[i - 1];
       const b = path.points[i];
       if (!a || !b) continue;
+      const rising = i === exit + 1 ? exitPoint : i === entry ? entryPoint : null;
+      const keep = rising ? Math.min(LIFT_LINE_SPECS.chair4.stationHeight, rising.y - terrain.heightAt(rising.x, rising.z)) : 0;
       for (let t = 0; t <= 1; t += 0.02) {
         const y = a.y + (b.y - a.y) * t;
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
-        const near = Math.min(Math.hypot(x - exitPoint.x, z - exitPoint.z), Math.hypot(x - entryPoint.x, z - entryPoint.z));
-        expect(terrain.heightAt(x, z)).toBeLessThanOrEqual(y - (near < half ? 1 : clearance) + 1e-6);
+        const near = Math.min(Math.hypot(x - riseOut.x, z - riseOut.z), Math.hypot(x - riseIn.x, z - riseIn.z));
+        const required = rising ? keep : near < half ? 1 : clearance;
+        expect(terrain.heightAt(x, z)).toBeLessThanOrEqual(y - required + 1e-6);
       }
     }
     // Stützenhöhe, Abstände und Gegenneigung

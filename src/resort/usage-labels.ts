@@ -4,15 +4,23 @@
 // Liest nur den Zustand; die Zählung rechnet usage.ts (Simulation, ohne Three.js).
 // Überdecken sich Labels (große Entfernung), blendet die gemeinsame Aufteilung (label-layout.ts) die unwichtigeren aus.
 import * as THREE from 'three';
-import type { Id, Lift } from '../core/state';
+import type { Id, Lift, LiftType } from '../core/state';
+import { STATION_SPECS } from '../core/station-specs';
 import type { Terrain } from '../core/terrain';
 import { LABEL_PRIORITY, LIFT_LEVEL_BONUS, MAX_LABEL_DISTANCE } from './label-layout';
 import { createHostedLabel, labelLayoutFor, LabelProjector, moveAnchor, placedLabels, setLabelText, type HostedLabel, type LabelLayout } from './label-host-render';
 import { boardingsPerHour, maxPerHour, usageLevel, usageText } from '../core/lift-usage';
 import './resort.css';
 
-/** Label so hoch über dem Gelände der Talstation (m). */
-const LABEL_HEIGHT = 22;
+/** Abstand des Labels über der Oberkante der Station (Wand plus Dach, m). */
+const STATION_LABEL_CLEARANCE = 3;
+/** Label-Höhe über dem Gelände der Talstation eines Lifttyps (m): Oberkante der Station aus `STATION_SPECS` plus Abstand. */
+export function usageLabelHeight(type: LiftType): number {
+  const spec = STATION_SPECS[type];
+  return spec.wall + spec.roof + STATION_LABEL_CLEARANCE;
+}
+/** Höchster Wert über alle Lifttypen (Gondel), obere Grenze für Tests. */
+export const USAGE_LABEL_HEIGHT = Math.max(...(Object.keys(STATION_SPECS) as LiftType[]).map(usageLabelHeight));
 
 export class UsageLabels {
   private readonly root = document.createElement('div');
@@ -55,12 +63,12 @@ export class UsageLabels {
         node.hidden = true;
         this.root.append(node);
         const { x, z } = lift.bottom;
-        label = createHostedLabel(node, new THREE.Vector3(x, this.terrain.heightAt(x, z) + LABEL_HEIGHT, z), LABEL_PRIORITY.lift);
+        label = createHostedLabel(node, new THREE.Vector3(x, this.terrain.heightAt(x, z) + usageLabelHeight(lift.type), z), LABEL_PRIORITY.lift);
         this.labels.set(lift.id, label);
         changed = true;
       }
       // Anker nachführen (Terraforming ändert die Höhe unter der Talstation).
-      if (moveAnchor(label, lift.bottom.x, this.terrain.heightAt(lift.bottom.x, lift.bottom.z) + LABEL_HEIGHT, lift.bottom.z)) changed = true;
+      if (moveAnchor(label, lift.bottom.x, this.terrain.heightAt(lift.bottom.x, lift.bottom.z) + usageLabelHeight(lift.type), lift.bottom.z)) changed = true;
       const max = maxPerHour(lift);
       const actual = boardingsPerHour(lift.usage, time);
       if (setLabelText(label, usageText(actual, max))) {

@@ -11,7 +11,8 @@ import * as THREE from 'three';
 import { HEX_ALPINE, HEX_FOREST, HEX_MEADOW, HEX_ROCK, HEX_STEEP_SNOW, HEX_VALLEY } from './colors';
 import { createRng, deriveSeed } from '../core/rng';
 import type { Terrain } from '../core/terrain';
-import { installAtmosphere } from '../render/atmosphere';
+import { setAtmospherePanorama } from '../render/atmosphere';
+import { panoramaSpec } from '../render/sky-model';
 import { MountainTerrain } from './generate';
 import { groundColor } from './ground-render';
 import { MESH_CELL_TRIANGLES } from './mesh-grid';
@@ -103,6 +104,8 @@ export function touchesMapEdge(terrain: Pick<Terrain, 'width' | 'depth'>, region
 export interface Backdrop {
   /** Fernwald ein- oder ausblenden (Höhenprofil-Modus). */
   setTreesVisible(visible: boolean): void;
+  /** Tauscht das Bodenmaterial der Kulisse (Qualitätswechsel); das Material gehört dem Aufrufer. */
+  setGroundMaterial(material: THREE.Material): void;
   dispose(): void;
 }
 
@@ -118,6 +121,7 @@ function buildBackdropGround(
   terrain: Terrain,
   heightAt: (x: number, z: number) => number,
   density: (x: number, z: number) => number,
+  material: THREE.Material,
 ): THREE.Mesh {
   const halfX = terrain.width / 2;
   const halfZ = terrain.depth / 2;
@@ -196,9 +200,8 @@ function buildBackdropGround(
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  // Dunst und Randfaktor: bis 600 m hinter dem Kartenende noch Geländeform, danach genau die Himmelsfarbe.
-  installAtmosphere(material, 'surface');
+  // Material vom Aufrufer (Dunst und Randfaktor: bis 600 m hinter dem Kartenende noch Geländeform, danach genau die
+  // Himmelsfarbe; ab mittlerer Qualität dasselbe Schneematerial wie der Boden der Karte, damit am Rand keine Naht entsteht).
   const ground = new THREE.Mesh(geometry, material);
   ground.name = 'terrain-backdrop';
   ground.raycast = () => {}; // Maus-Picking trifft nur die Karte.
@@ -299,19 +302,31 @@ function buildBackdropForest(
 }
 
 /** Baut Boden und Fernwald der Kulisse in die Szene. Der Fernwald besteht aus Bildtafeln (`treeGeometry` = Viereck, `treeMaterial` = Billboard-Material aus `billboard.ts`); beides wird nicht freigegeben. */
-export function createBackdrop(scene: THREE.Scene, terrain: Terrain, seed: number, treeGeometry: THREE.BufferGeometry, treeMaterial: THREE.Material): Backdrop {
+export function createBackdrop(
+  scene: THREE.Scene,
+  terrain: Terrain,
+  seed: number,
+  treeGeometry: THREE.BufferGeometry,
+  treeMaterial: THREE.Material,
+  groundMaterial: THREE.Material,
+): Backdrop {
   const heightAt = createBackdropHeight(terrain, seed);
   const density = createForestDensity(terrain, seed);
-  const ground = buildBackdropGround(scene, terrain, heightAt, density);
+  const ground = buildBackdropGround(scene, terrain, heightAt, density, groundMaterial);
   const forest = buildBackdropForest(scene, terrain, seed, heightAt, density, treeGeometry, treeMaterial);
+  // Fernberge: keine Netze, sondern Teil der Himmelsfunktion (render/sky-model.ts); hier nur die Seed-Werte setzen.
+  setAtmospherePanorama(panoramaSpec(seed, terrain.minHeight, terrain.maxHeight, terrain.treeLine));
   return {
     setTreesVisible(visible) {
       forest.visible = visible;
     },
+    setGroundMaterial(material) {
+      ground.material = material;
+    },
     dispose() {
       scene.remove(ground, forest);
+      setAtmospherePanorama(null);
       ground.geometry.dispose();
-      (ground.material as THREE.Material).dispose();
       forest.dispose();
     },
   };

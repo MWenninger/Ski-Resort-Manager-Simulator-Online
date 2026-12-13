@@ -26,8 +26,17 @@ export interface CameraPose {
   pitch: number;
 }
 
-/** Kleinster Abstand zum Ziel. */
-export const MIN_DISTANCE = 60;
+/**
+ * Kleinster Abstand zum Ziel (Maßstab: 1,8-m-Gäste und kleine Hallen sollen sich bildfüllend heranholen lassen).
+ * Mit near 4 der Hauptkamera (app/session.ts) bleibt der nächste sichtbare Boden (Kamera mindestens `MIN_CLEARANCE`
+ * über dem Gelände, Neigung mindestens `PITCH_MIN`) weit hinter der Nahebene.
+ */
+export const MIN_DISTANCE = 30;
+/**
+ * Bezugsabstand der Zoomkurve für die Grundneigung: dort ist die Neigung `PITCH_NEAR`. Bewusst nicht `MIN_DISTANCE`:
+ * Die Neigungskurve der Abstände ab 60 m bleibt wie vor dem Maßstab; darunter (30–60 m) bleibt es bei `PITCH_NEAR`.
+ */
+export const PITCH_NEAR_DISTANCE = 60;
 /** Mindesthöhe der Kamera über dem Gelände unter ihr. */
 export const MIN_CLEARANCE = 10;
 /** Neigung (Blick nach unten) bei maximalem Heranzoomen und bei maximalem Wegzoomen. */
@@ -48,9 +57,9 @@ export function maxDistance(terrain: Terrain): number {
   return terrain.depth * 1.4;
 }
 
-/** 0 (ganz nah) bis 1 (ganz weit weg), logarithmisch, weil Zoom multiplikativ wirkt. */
+/** 0 (ab `PITCH_NEAR_DISTANCE` und näher) bis 1 (ganz weit weg), logarithmisch, weil Zoom multiplikativ wirkt. */
 export function zoomFraction(terrain: Terrain, distance: number): number {
-  const lo = Math.log(MIN_DISTANCE);
+  const lo = Math.log(PITCH_NEAR_DISTANCE);
   const hi = Math.log(maxDistance(terrain));
   return clamp((Math.log(distance) - lo) / (hi - lo), 0, 1);
 }

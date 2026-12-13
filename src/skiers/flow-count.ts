@@ -5,7 +5,7 @@ import type { GameState, Id, SkillLevel, Vec2 } from '../core/state';
 import type { SkillCounts } from './display-flow';
 import { currentPisteId } from './load';
 import { guestWalkPoint, isWalkingActivity } from './motion';
-import { queueEntryTargets, walkAnchors, walkRouteFor, walkTargetFor, type WalkRoute } from './walk-routes';
+import { hutDoorRoute, queueEntryTargets, walkAnchors, walkRouteFor, walkTargetFor, type WalkRoute } from './walk-routes';
 
 export const emptyCounts = (): SkillCounts => ({ beginner: 0, intermediate: 0, expert: 0 });
 
@@ -65,7 +65,9 @@ export function countGuests(state: GameState, bins: GuestBins, hasQueueZone: (en
       const here = guestWalkPoint(guest, state.time) ?? guest.position;
       // Wer zu einer Tal- oder Mittelstation geht, kommt am Eingang der Anstell-Zone an (die Simulation behält die Station).
       entries ??= queueEntryTargets(state.lifts);
-      const route = walkRouteFor(anchors, { x: here.x, z: here.z }, walkTargetFor(entries, a.target));
+      // Einkehrende gehen zur Tür der Hütte (nicht zum Ring um sie); ist die Hütte weg, gilt das Ziel der Simulation.
+      const hut = a.kind === 'eating' ? state.huts.find((h) => h.id === a.hutId) : undefined;
+      const route = hut ? hutDoorRoute(anchors, { x: here.x, z: here.z }, hut) : walkRouteFor(anchors, { x: here.x, z: here.z }, walkTargetFor(entries, a.target));
       if (route) {
         let entry = walkers.get(route.key);
         if (!entry) {

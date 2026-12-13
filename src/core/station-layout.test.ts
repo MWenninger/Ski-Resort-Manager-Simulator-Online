@@ -1,4 +1,4 @@
-// Stationsmaße: Seilhöhe, Deck, Kopffreiheit, Umlenkscheibe und Dach hängen zusammen.
+// Stationsmaße (echte Maße inzwischen): Seilhöhe, Deck, Kopffreiheit, Umlenkscheibe und Dach hängen zusammen.
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { createLiftResources, createLiftVisual } from '../resort/lift-render';
@@ -13,6 +13,7 @@ import {
   hallClearHeight,
   LOAD_ALONG,
   QUEUE_GATE_SETBACK,
+  QUEUE_WAIT_INSET,
   queueZoneBounds,
   queueZoneLayout,
   queueZoneOutline,
@@ -23,6 +24,7 @@ import {
   toWorld,
   WHEEL_RISE,
 } from './station-layout';
+import { STATION_DECK_RISE } from './station-height';
 import type { Lift, LiftType } from './state';
 import { createFixtureTerrain } from './testing/fixture';
 
@@ -30,21 +32,35 @@ const CABLE_TYPES: readonly LiftType[] = ['chair4', 'chair6', 'chair8', 'gondola
 const ALL_TYPES: readonly LiftType[] = ['drag', ...CABLE_TYPES];
 
 describe('Station: Deck und Seilhöhe', () => {
-  it('Seil 12 m (Sessel) bzw. 16 m (Gondel) über dem Gelände (wieder wie früher)', () => {
-    for (const type of ['chair4', 'chair6', 'chair8'] as const) expect(LIFT_LINE_SPECS[type].lineHeight).toBe(12);
-    expect(LIFT_LINE_SPECS.gondola.lineHeight).toBe(16);
+  it('Seil auf der Strecke 4,5 m (Sessel) bzw. 6 m (Gondel) über dem Gelände (Maßstab 1,8 m; vorher 12 bzw. 16 m)', () => {
+    for (const type of ['chair4', 'chair6', 'chair8'] as const) expect(LIFT_LINE_SPECS[type].lineHeight).toBe(4.5);
+    expect(LIFT_LINE_SPECS.gondola.lineHeight).toBe(6);
     expect(LIFT_LINE_SPECS.drag.lineHeight).toBe(0);
   });
 
-  it('Deck + Abstand des Gastes zur Fahrlinie = Seilhöhe (Gondel); Sessel: Deck CHAIR_DECK_DROP unter dem Sitzpunkt', () => {
+  it('Station am Boden: Deck STATION_DECK_RISE, Sitzpunkt knapp 0,9 m, Seil in der Station 2,85 bzw. 3,65 m', () => {
+    for (const type of CABLE_TYPES) {
+      expect(STATION_SPECS[type].deck).toBeCloseTo(STATION_DECK_RISE, 9);
+      expect(LIFT_LINE_SPECS[type].stationHeight).toBeLessThan(LIFT_LINE_SPECS[type].lineHeight);
+    }
+    for (const type of ['chair4', 'chair6', 'chair8'] as const) {
+      expect(LIFT_LINE_SPECS[type].stationHeight).toBeCloseTo(2.85, 9);
+      const seat = LIFT_LINE_SPECS[type].stationHeight - LIFT_LINE_SPECS[type].riderOffset;
+      expect(seat).toBeGreaterThan(0.8);
+      expect(seat).toBeLessThan(1.0);
+    }
+    expect(LIFT_LINE_SPECS.gondola.stationHeight).toBeCloseTo(3.65, 9);
+  });
+
+  it('Deck + Abstand des Gastes zur Fahrlinie = Seilhöhe in der Station (Gondel); Sessel: Deck CHAIR_DECK_DROP unter dem Sitzpunkt', () => {
     for (const type of CABLE_TYPES) {
       const spec = LIFT_LINE_SPECS[type];
       const drop = type === 'gondola' ? 0 : CHAIR_DECK_DROP;
-      expect(STATION_SPECS[type].deck + spec.riderOffset + drop).toBeCloseTo(spec.lineHeight, 9);
-      expect(STATION_SPECS[type].cableHeight).toBe(spec.lineHeight);
+      expect(STATION_SPECS[type].deck + spec.riderOffset + drop).toBeCloseTo(spec.stationHeight, 9);
+      expect(STATION_SPECS[type].cableHeight).toBe(spec.stationHeight);
     }
     expect(CHAIR_DECK_DROP).toBeGreaterThan(0);
-    // Schlepplift: Gäste starten auf dem Boden, das Förderseil hängt in 7 m.
+    // Schlepplift: Gäste starten auf dem Boden, das Förderseil hängt in `DRAG_ROPE_HEIGHT`.
     expect(STATION_SPECS.drag.deck).toBe(0);
     expect(STATION_SPECS.drag.cableHeight).toBe(DRAG_ROPE_HEIGHT);
   });
@@ -70,15 +86,16 @@ describe('Station: Deck und Seilhöhe', () => {
   it('Kopffreiheit: stehende Figuren in voller Größe passen unter den Sturz und unter die Träger der Scheibe', () => {
     for (const type of CABLE_TYPES) {
       const spec = STATION_SPECS[type];
-      // Lichte Höhe unter dem Sturz mindestens HALL_HEADROOM (6,2 m), also mehr als die Figur (5,75 m) plus Luft.
+      // Lichte Höhe unter dem Sturz mindestens HALL_HEADROOM (2,6 m), also mehr als die Figur (1,8 m) plus Luft.
       expect(hallClearHeight(type)).toBeGreaterThanOrEqual(HALL_HEADROOM - 1e-9);
       expect(hallClearHeight(type)).toBeGreaterThan(STANDING_FIGURE_HEIGHT + 0.4);
       // Träger der Scheibe (lift-stations.ts: von der Wandoberkante − 0,25 an der Seite `half − 0,2` zur Nabe auf
-      // Seil + 0,75 bei Seite 0,5): über der Wartelinie (`half − 1,7`, dort geht die Gruppe nach vorn) bleibt der Kopf darunter.
+      // Seil + 0,75 bei Seite 0,5): über der Wartelinie (`half − QUEUE_WAIT_INSET`, dort geht die Gruppe nach vorn) bleibt der
+      // Kopf darunter.
       const half = spec.width / 2;
       const wallY = spec.wall - 0.25;
       const hubY = spec.cableHeight + WHEEL_RISE + 0.6;
-      const side = half - 1.7;
+      const side = half - QUEUE_WAIT_INSET;
       const beamY = wallY - ((half - 0.2 - side) / (half - 0.7)) * (wallY - hubY);
       expect(beamY).toBeGreaterThan(spec.deck + STANDING_FIGURE_HEIGHT + 0.2);
     }
@@ -108,8 +125,8 @@ describe('Station: Deck und Seilhöhe', () => {
     const spec = STATION_SPECS.drag;
     const inner = spec.houseOffset - spec.width / 2;
     expect(inner).toBeGreaterThanOrEqual(DRAG_PORTAL_HALF_SPAN + DRAG_PORTAL_GAP - 1e-9);
-    // Bügel des Rückstrangs reichen 1,3 m seitlich vom Strang.
-    expect(inner).toBeGreaterThan(CABLE_OFFSET.drag + 1.3);
+    // Bügel des Rückstrangs reichen 0,55 m seitlich vom Strang.
+    expect(inner).toBeGreaterThan(CABLE_OFFSET.drag + 0.55);
     for (const type of CABLE_TYPES) expect(STATION_SPECS[type].houseOffset).toBe(0);
   });
 });

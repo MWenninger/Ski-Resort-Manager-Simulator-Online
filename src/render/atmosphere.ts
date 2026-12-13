@@ -14,6 +14,7 @@ import {
   LAND_RECT_SLOTS,
   PROFILE_HAZE_STRENGTH,
 } from './atmosphere-model';
+import { CLOUD_COVER, PANORAMA_LAYERS, SKY_EXTRAS_EDGE_START, type PanoramaSpec } from './sky-model';
 
 export type AtmosphereRole = 'surface' | 'sky';
 
@@ -25,7 +26,7 @@ export const landRectsUniform = { value: landRects };
 
 const D = DEFAULT_ATMOSPHERE_PARAMS;
 
-/** Gemeinsame Uniforms aller Materialien (Farben im Ausgaberaum sRGB, wie `gl_FragColor` an der Stelle von `fog_fragment`). */
+/** Gemeinsame Uniforms aller Materialien (Farben in sRGB-Kodierung; gemischt wird vor dem Tone-Mapping, siehe `FRAGMENT_SURFACE`). */
 export const atmosphereUniforms = {
   uLandRects: landRectsUniform,
   uAtmoSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -41,6 +42,16 @@ export const atmosphereUniforms = {
   uAtmoEdge: { value: new THREE.Vector4(D.edgeNearAmount, D.edgeNearDistance, D.edgeFarAmount, D.edgeFarDistance) },
   /** (Länge der Endrampe hinter dem Kartenende, Einsatz-Abstand fürs eigene Land, Sonnenstreuung Stärke, Potenz). */
   uAtmoRamp: { value: new THREE.Vector4(D.edgeFull, D.landFade, D.sunHazeStrength, D.sunHazePower) },
+  /** W6b: Sonnenfarbe (sRGB-Kodierung) für Scheibe und Fernberge. */
+  uSkySun: { value: new THREE.Vector3(1, 0.93, 0.8) },
+  /** W6b: (Windversatz x, z in m, Detail 0/1, Bedeckung). */
+  uSkyCloud: { value: new THREE.Vector4(0, 0, 1, CLOUD_COVER) },
+  /** W6b: Fernberge je Kette (Grundhöhe, Spanne, Zuschlag Gipfelseite, Abschlag Talseite), Frequenzen, Phasen. */
+  uPanoRidge: { value: PANORAMA_LAYERS.map(() => new THREE.Vector4()) },
+  uPanoFreq: { value: PANORAMA_LAYERS.map(() => new THREE.Vector4()) },
+  uPanoPhase: { value: PANORAMA_LAYERS.map(() => new THREE.Vector4()) },
+  /** W6b: (Fuß, Einblendhöhe, Schneegrenze in m, aktiv 0/1); ohne Kulisse (Tests, Menü) keine Fernberge. */
+  uPanoMisc: { value: new THREE.Vector4(0, 1, 0, 0) },
 };
 
 /** Schreibt Parameter in die Uniforms (Dichten als Kehrwert der Höhe, wie im GLSL). */
@@ -98,6 +109,8 @@ export interface AtmosphereLight {
   sunHaze: THREE.Color;
   skyLow: THREE.Color;
   zenith: THREE.Color;
+  /** Farbe der Sonne (W6b: Scheibe und Licht auf den Fernbergen); ohne Angabe bleibt die vorige. */
+  sunColor?: THREE.Color;
 }
 
 const rgb = { r: 0, g: 0, b: 0 };
@@ -114,6 +127,35 @@ export function updateAtmosphere(light: AtmosphereLight, baseY: number): void {
   setColor(atmosphereUniforms.uAtmoSkyLow.value, light.skyLow);
   setColor(atmosphereUniforms.uAtmoZenith.value, light.zenith);
   atmosphereUniforms.uAtmoBase.value = baseY;
+  if (light.sunColor) setColor(atmosphereUniforms.uSkySun.value, light.sunColor);
+}
+
+/** W6b: Detail des Himmels (1 = „mittel“/„hoch“, 0 = „niedrig“, siehe `skyDetailFor`) und Windversatz der Wolken (m, `cloudOffset`). */
+export function updateSky(detail: number, cloudX: number, cloudZ: number): void {
+  const cloud = atmosphereUniforms.uSkyCloud.value;
+  cloud.set(cloudX, cloudZ, skyExtrasOn ? detail : 0, skyExtrasOn ? CLOUD_COVER : 0);
+}
+
+let skyExtrasOn = true;
+
+/** Leistungstest: Wolken, Sonne und Fernberge ein- oder ausschalten (überstimmt `updateSky`: Wolkendecke und Detail 0; Standard an). */
+export function setSkyExtras(enabled: boolean): void {
+  skyExtrasOn = enabled;
+}
+
+/** W6b: Fernberge aus dem Seed (`panoramaSpec`) übernehmen; null schaltet sie ab. */
+export function setAtmospherePanorama(spec: PanoramaSpec | null): void {
+  const u = atmosphereUniforms;
+  if (!spec) {
+    u.uPanoMisc.value.w = 0;
+    return;
+  }
+  PANORAMA_LAYERS.forEach((_, k) => {
+    u.uPanoRidge.value[k]!.fromArray(spec.ridge[k]!);
+    u.uPanoFreq.value[k]!.fromArray(spec.freq[k]!);
+    u.uPanoPhase.value[k]!.fromArray(spec.phase[k]!);
+  });
+  u.uPanoMisc.value.set(spec.foot, spec.fade, spec.snowLine, 1);
 }
 
 /** Höhenprofil (Taste H): schwächerer Dunst; der Randfaktor bleibt voll. */
@@ -125,15 +167,23 @@ export function setAtmosphereProfile(active: boolean): void {
 const VERTEX_RAY = 'vAtmoRay = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;';
 const VERTEX_EDGE = 'vec2 atmoEdgeLand = atmoEdge( cameraPosition.xz + vAtmoRay.xz );\nvAtmoEdge = atmoEdgeLand.x;\nvAtmoLand = atmoEdgeLand.y;';
 
+// Bildweg W1a: Die Mischung sitzt vor `#include <tonemapping_fragment>`. Dort ist `gl_FragColor` in beiden Bildwegen linear und
+// noch nicht tonegemappt (direkt auf den Bildschirm wie in den Zwischenpuffer des EffectComposers); so sieht jede Qualitätsstufe
+// gleich aus und auch Dunst und Himmel gehen durch das Tone-Mapping. Gemischt wird wie bisher in sRGB-Kodierung (Hin- und
+// Rückweg über die Übertragungsfunktionen von three), damit Dunst und Himmel ihre abgestimmten Werte behalten.
 const FRAGMENT_SURFACE = `vec3 atmoDir = normalize( vAtmoRay );
 float atmoT = mix( 1.0, atmoTransmittance( cameraPosition.y, vAtmoRay ), vAtmoLand );
-gl_FragColor.rgb = mix( mix( atmoHaze( atmoDir ), gl_FragColor.rgb, atmoT ), atmoSky( atmoDir ), vAtmoEdge );`;
+vec3 atmoColor = sRGBTransferOETF( vec4( max( gl_FragColor.rgb, vec3( 0.0 ) ), 1.0 ) ).rgb;
+atmoColor = mix( atmoHaze( atmoDir ), atmoColor, atmoT );
+if ( vAtmoEdge > 0.0 ) atmoColor = mix( atmoColor, atmoSkyWith( atmoDir, smoothstep( ${SKY_EXTRAS_EDGE_START.toFixed(2)}, 1.0, vAtmoEdge ) ), vAtmoEdge );
+gl_FragColor.rgb = sRGBTransferEOTF( vec4( atmoColor, 1.0 ) ).rgb;`;
 const FRAGMENT_SKY = `vec3 atmoDir = normalize( vAtmoRay );
-gl_FragColor.rgb = atmoSky( atmoDir );`;
+gl_FragColor.rgb = sRGBTransferEOTF( vec4( atmoSky( atmoDir ), 1.0 ) ).rgb;`;
 
 /**
  * Hängt den Baustein an ein Material (immer zuletzt: ein schon gesetztes `onBeforeCompile` läuft zuerst, sein Programm-Schlüssel
- * bleibt Teil des neuen). Der Baustein setzt hinter `#include <fog_vertex>` an und ersetzt `#include <fog_fragment>`.
+ * bleibt Teil des neuen). Der Baustein setzt hinter `#include <fog_vertex>` an, mischt vor `#include <tonemapping_fragment>`
+ * und entfernt `#include <fog_fragment>` (läuft ohne `scene.fog`).
  */
 export function installAtmosphere(material: THREE.Material, role: AtmosphereRole): void {
   const previous = material.onBeforeCompile;
@@ -141,7 +191,7 @@ export function installAtmosphere(material: THREE.Material, role: AtmosphereRole
   const previousKey = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
-    if (!shader.vertexShader.includes('#include <fog_vertex>') || !shader.fragmentShader.includes('#include <fog_fragment>')) {
+    if (!shader.vertexShader.includes('#include <fog_vertex>') || !shader.fragmentShader.includes('#include <tonemapping_fragment>')) {
       console.warn(`installAtmosphere: Anker fehlt im Shader von ${material.type}, Nebel wirkungslos`);
     }
     Object.assign(shader.uniforms, atmosphereUniforms);
@@ -155,7 +205,8 @@ ${surface ? '' : '#define ATMO_SKY\n'}varying highp vec3 vAtmoRay;
 ${surface ? 'varying float vAtmoEdge;\nvarying float vAtmoLand;\n' : ''}${ATMOSPHERE_FRAGMENT_GLSL}`;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', fragmentHead)
-      .replace('#include <fog_fragment>', surface ? FRAGMENT_SURFACE : FRAGMENT_SKY);
+      .replace('#include <tonemapping_fragment>', `${surface ? FRAGMENT_SURFACE : FRAGMENT_SKY}\n#include <tonemapping_fragment>`)
+      .replace('#include <fog_fragment>', '');
   };
   material.customProgramCacheKey = () => `${previousKey}|atmo-${role}`;
 }

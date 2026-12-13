@@ -8,15 +8,18 @@
 import * as THREE from 'three';
 import type { Hut, HutType } from '../core/state';
 import type { Terrain } from '../core/terrain';
+import { HUT_DOOR_GAP, HUT_SCALE, LODGE_BENCH_DZ, LODGE_DEPTH, LODGE_PORCH_CENTER_Z, LODGE_PORCH_DEPTH, LODGE_PORCH_HEIGHT, LODGE_TABLE_X, LODGE_PORCH_EXTRA_WIDTH, LODGE_PORCH_OVERLAP, LODGE_WIDTHS, SUMMIT_DEPTH, SUMMIT_WIDTH, lodgeWidth } from '../core/building-dims';
 import { hutMaxLevel } from '../core/huts';
-import { buildSummitRestaurant, type HutGeometry } from './hut-models';
+import { buildSummitFar, buildSummitRestaurant, type HutGeometry } from './hut-models';
+import { buildingRadius } from './building-lod';
+import { buildFarShell, createBuildingLod, type BuildingLod } from './building-far-render';
 import { PartBuilder } from '../render/parts-render';
 import { addFlagPole, addGabledRoof, addGables, BUILDING_COLORS, FOUNDATION_DEPTH, vec as v, windowOn as kitWindowOn, type WindowOptions } from '../render/building-kit';
 import { createSurfaceMaterial, createUnlitSurfaceMaterial } from '../render/surface-material';
 
-/** Breite der Berghütte je Ausbaustufe (m); die Tiefe bleibt gleich, damit der Abstand zur Piste nicht schrumpft. */
-export const LODGE_WIDTHS: readonly number[] = [10, 14, 18];
-const DEPTH = 8;
+// Entwurfsmaße (Breiten, Tiefe, Veranda, Skala) stehen einmal in `core/building-dims.ts` und gelten auch für die Hindernisse des Fahrmodus.
+export { HUT_SCALE, LODGE_WIDTHS };
+const DEPTH = LODGE_DEPTH;
 const STONE_HEIGHT = 2.9;
 const LOG_HEIGHT = 2.7;
 const WALL_TOP = STONE_HEIGHT + LOG_HEIGHT;
@@ -24,14 +27,8 @@ const OVERHANG = 1.5;
 const ROOF_RISE = 2.1;
 const ROOF_THICKNESS = 0.3;
 const FOUNDATION = FOUNDATION_DEPTH;
-/**
- * Vergrößerung der ganzen Hütte im Spiel: Die Figuren sind 2,5-fach vergrößert (rund 5 m hoch), die Hütte soll im
- * Verhältnis zu ihnen und zur Pistenbreite glaubhaft groß sein (Giebelhöhe rund 4 Figuren). Alle Maße oben sind der
- * Entwurf in Metern vor diesem Faktor. Die Bauregeln (`src/resort/huts.ts`) rechnen mit dem Ergebnis.
- */
-export const HUT_SCALE = 2.2;
-const PORCH_DEPTH = 2.3;
-const PORCH_HEIGHT = 0.9;
+const PORCH_DEPTH = LODGE_PORCH_DEPTH;
+const PORCH_HEIGHT = LODGE_PORCH_HEIGHT;
 
 const COLOR = {
   stone: BUILDING_COLORS.stone,
@@ -66,6 +63,8 @@ export interface HutPart {
 export interface HutResources {
   /** Teile (fest mit Licht, leuchtend) des Modells für diesen Typ auf Stufe `level` (Standard 1). */
   partsFor(type: HutType, level?: number): readonly HutPart[];
+  /** Fernstufe: Kasten mit Dach in denselben Maßen, ein Teil mit demselben Material wie die Nahstufe (kein Schatten). */
+  farFor(type: HutType, level?: number): HutPart;
   dispose(): void;
 }
 
@@ -83,7 +82,7 @@ function spread(from: number, to: number, n: number): number[] {
 function buildLodge(level: number): HutGeometry {
   const solid = new PartBuilder();
   const glow = new PartBuilder();
-  const width = LODGE_WIDTHS[level - 1] ?? LODGE_WIDTHS[0] ?? 10;
+  const width = lodgeWidth(level);
   const hw = width / 2;
   const hd = DEPTH / 2;
 
@@ -167,42 +166,85 @@ function buildLodge(level: number): HutGeometry {
   solid.box(v(0, STONE_HEIGHT + 1.65, frontLog + 0.19), v(3.8, 0.08, 0.05), 0, COLOR.porchDark);
 
   // Veranda: Bohlenboden auf Stützen über dem Hang, Geländer, zwei Stützen zum Dach.
-  const porchZ = hd + PORCH_DEPTH / 2 - 0.3;
-  const porchWidth = width + 1.4;
+  const porchZ = LODGE_PORCH_CENTER_Z;
+  const porchWidth = width + LODGE_PORCH_EXTRA_WIDTH;
   solid.box(v(0, PORCH_HEIGHT, porchZ), v(porchWidth, 0.22, PORCH_DEPTH), 0, COLOR.porch);
   const boards = Math.round(porchWidth * 0.7);
   for (let i = 0; i < boards; i++) solid.box(v(-porchWidth / 2 + (porchWidth * (i + 0.5)) / boards, PORCH_HEIGHT - 0.2, porchZ), v(0.12, 0.2, PORCH_DEPTH - 0.1), 0, COLOR.porchDark);
   solid.box(v(0, PORCH_HEIGHT + 0.14, porchZ), v(porchWidth - 0.4, 0.07, PORCH_DEPTH - 0.4), 0, COLOR.snow);
-  const frontEdge = hd - 0.3 + PORCH_DEPTH - 0.1;
+  const frontEdge = hd - LODGE_PORCH_OVERLAP + PORCH_DEPTH - 0.1;
   for (const sx of [-1, 1]) solid.tube(v(sx * (porchWidth / 2 - 0.2), -FOUNDATION, frontEdge), v(sx * (porchWidth / 2 - 0.2), WALL_TOP - 0.1, frontEdge), 0.17, 0.17, COLOR.porchDark, 8);
   for (const sx of [-0.5, 0.5]) solid.tube(v(sx * (porchWidth / 2 - 0.2), -FOUNDATION, frontEdge), v(sx * (porchWidth / 2 - 0.2), PORCH_HEIGHT, frontEdge), 0.14, 0.14, COLOR.porchDark, 8);
   const railY = PORCH_HEIGHT + 0.12;
+  // Das Geländer vorn hat vor der Tür eine Lücke (`HUT_DOOR_GAP`) mit Stufen: Hier gehen die Gäste hinein.
+  const gap = HUT_DOOR_GAP / 2;
+  const sideLength = porchWidth / 2 - gap;
   for (const rail of [0.55, 1.05]) {
-    solid.box(v(0, railY + rail, frontEdge), v(porchWidth, 0.1, 0.1), 0, COLOR.porch);
+    for (const sx of [-1, 1]) solid.box(v(sx * (gap + sideLength / 2), railY + rail, frontEdge), v(sideLength, 0.1, 0.1), 0, COLOR.porch);
     for (const sx of [-1, 1]) solid.box(v(sx * (porchWidth / 2 - 0.05), railY + rail, porchZ), v(0.1, 0.1, PORCH_DEPTH - 0.2), 0, COLOR.porch);
   }
   const posts = Math.round(porchWidth * 0.8);
   for (let i = 0; i <= posts; i++) {
     const px = -porchWidth / 2 + 0.1 + ((porchWidth - 0.2) * i) / posts;
+    if (Math.abs(px) < gap + 0.05) continue;
     solid.box(v(px, railY + 0.55, frontEdge), v(0.1, 1.1, 0.1), 0, COLOR.porch);
   }
   for (const sx of [-1, 1]) for (let i = 0; i <= 2; i++) solid.box(v(sx * (porchWidth / 2 - 0.05), railY + 0.55, porchZ - PORCH_DEPTH / 2 + 0.3 + i * 0.85), v(0.1, 1.1, 0.1), 0, COLOR.porch);
+  solid.box(v(0, PORCH_HEIGHT - 0.3, frontEdge + 0.3), v(HUT_DOOR_GAP, 0.3, 0.5), 0, COLOR.porchDark);
+  solid.box(v(0, PORCH_HEIGHT - 0.6, frontEdge + 0.7), v(HUT_DOOR_GAP, 0.3, 0.5), 0, COLOR.porchDark);
 
-  // Tisch und Bänke auf der Veranda.
-  const tables = [[-2.8, 2.6], [-5.4, -2.8, 2.6, 5.4], [-7.2, -5.0, -2.8, 2.6, 4.8, 7.0]][level - 1] ?? [-2.8, 2.6];
+  // Tisch und Bänke auf der Veranda (Lage aus `core/building-dims.ts`: dort sitzen die Gäste der Terrasse).
+  const tables = LODGE_TABLE_X[level - 1] ?? LODGE_TABLE_X[0] ?? [];
   for (const sx of tables) {
     solid.box(v(sx, PORCH_HEIGHT + 0.85, porchZ + 0.1), v(1.8, 0.1, 0.9), 0, COLOR.logLight);
     for (const lx of [-0.7, 0.7]) solid.box(v(sx + lx, PORCH_HEIGHT + 0.5, porchZ + 0.1), v(0.1, 0.7, 0.7), 0, COLOR.logDark);
-    for (const lz of [-0.75, 0.95]) {
+    for (const lz of LODGE_BENCH_DZ) {
       solid.box(v(sx, PORCH_HEIGHT + 0.5, porchZ + lz), v(1.8, 0.1, 0.4), 0, COLOR.logLight);
       for (const lx of [-0.7, 0.7]) solid.box(v(sx + lx, PORCH_HEIGHT + 0.3, porchZ + lz), v(0.1, 0.4, 0.1), 0, COLOR.logDark);
     }
   }
 
+  // Ski der Terrassengäste im Schnee vor der Veranda: je Tisch ein Paar, paarweise aufrecht (ein Mesh mit dem Rest).
+  const skiColors = [0xc23b2e, 0x2f6fe0, 0x1f1f23, 0xe0b92f];
+  tables.forEach((sx, i) => {
+    for (const dx of [-0.55, 0.55]) {
+      const color = skiColors[(i + (dx > 0 ? 1 : 0)) % skiColors.length] ?? 0x1f1f23;
+      for (const pair of [-0.07, 0.07]) solid.box(v(sx + dx + pair, 0.15, frontEdge + 1.0), v(0.1, 1.6, 0.03), 0, color);
+    }
+  });
+
   // Fahnenmast am rechten Ende der Veranda, rot-weiß-rote Fahne.
   addFlagPole(solid, v(hw + 1.3, 0, hd - 0.5), WALL_TOP + 3.3, WALL_TOP + 2.8);
 
   return { solid: solid.build(), glow: glow.build() };
+}
+
+/** Fernstufe der Berghütte: Sockel, Steinsockelgeschoss, Holzgeschoss, Satteldach und Veranda als Platte. */
+function buildLodgeFar(level: number): THREE.BufferGeometry {
+  const width = lodgeWidth(level);
+  return buildFarShell(
+    {
+      width,
+      depth: DEPTH,
+      foundation: FOUNDATION,
+      foundationColor: COLOR.stoneDark,
+      bands: [
+        { height: STONE_HEIGHT, color: COLOR.stone },
+        { height: LOG_HEIGHT, color: COLOR.log },
+      ],
+      roof: { kind: 'gabled', overhang: OVERHANG, rise: ROOF_RISE, gableColor: COLOR.log },
+    },
+    (solid) => {
+      const porchWidth = width + LODGE_PORCH_EXTRA_WIDTH;
+      solid.box(v(0, PORCH_HEIGHT, DEPTH / 2 + PORCH_DEPTH / 2 - LODGE_PORCH_OVERLAP), v(porchWidth, 0.22, PORCH_DEPTH), 0, COLOR.porch);
+    },
+  );
+}
+
+/** Höhe der Hüllkugel-Mitte und Radius des Gebäudes für die Stufenwahl (Grundriss, Dachfirst). */
+function lodgeBounds(type: HutType, level: number): { radius: number; centerY: number } {
+  if (type === 'summit') return { radius: buildingRadius(SUMMIT_WIDTH + 2, SUMMIT_DEPTH + 3, 9), centerY: 4 };
+  return { radius: buildingRadius(lodgeWidth(level) + LODGE_PORCH_EXTRA_WIDTH + 3, DEPTH + LODGE_PORCH_DEPTH + 3, WALL_TOP + ROOF_RISE), centerY: WALL_TOP / 2 };
 }
 
 /** Baut das Modell eines Typs auf einer Stufe (je Typ und Stufe genau eines). */
@@ -220,7 +262,18 @@ export function createHutResources(): HutResources {
   // Fenster leuchten warm (unabhängig vom Licht): „drinnen ist etwas los“.
   const glowMaterial = createUnlitSurfaceMaterial({ vertexColors: true });
   const built = new Map<string, { parts: HutPart[]; geometries: THREE.BufferGeometry[] }>();
+  const farBuilt = new Map<string, HutPart>();
   return {
+    farFor(type, level = 1) {
+      const stage = levelOf(type, level);
+      const key = `${type}:${stage}`;
+      let part = farBuilt.get(key);
+      if (!part) {
+        part = { geometry: type === 'summit' ? buildSummitFar() : buildLodgeFar(stage), material: body };
+        farBuilt.set(key, part);
+      }
+      return part;
+    },
     partsFor(type, level = 1) {
       const stage = levelOf(type, level);
       const key = `${type}:${stage}`;
@@ -241,6 +294,8 @@ export function createHutResources(): HutResources {
     dispose() {
       for (const entry of built.values()) for (const geometry of entry.geometries) geometry.dispose();
       built.clear();
+      for (const part of farBuilt.values()) part.geometry.dispose();
+      farBuilt.clear();
       body.dispose();
       glowMaterial.dispose();
     },
@@ -251,6 +306,8 @@ export interface HutVisual {
   readonly group: THREE.Group;
   /** Ausbaustufe, mit der die Hütte gezeichnet wurde (bei Ausbau neu zeichnen). */
   readonly level: number;
+  /** Kamerastandort: wählt Nah- oder Fernstufe. */
+  setViewpoint(x: number, y: number, z: number): void;
   dispose(): void;
 }
 
@@ -262,9 +319,13 @@ export function createHutVisual(hut: Hut, terrain: Terrain, resources: HutResour
   group.position.set(hut.position.x, terrain.heightAt(hut.position.x, hut.position.z), hut.position.z);
   group.scale.setScalar(HUT_SCALE);
   group.rotation.y = hut.rotation ?? 0;
+  const bounds = lodgeBounds(hut.type, level);
+  const far = resources.farFor(hut.type, level);
+  const lod: BuildingLod = createBuildingLod(group, far.material, bounds.radius, bounds.centerY, far.geometry);
   return {
     group,
     level,
+    setViewpoint: lod.setViewpoint,
     dispose() {
       group.removeFromParent();
     },

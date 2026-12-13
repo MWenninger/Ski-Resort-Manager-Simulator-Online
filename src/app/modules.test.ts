@@ -3,6 +3,7 @@ import { VIEW_FACTORIES } from './modules';
 import { createAudioView } from './audio';
 import { createCameraView } from '../camera';
 import { createLiftUsageView, createPisteOverloadView, createResortView } from '../resort/view';
+import { createRiderView } from '../rider/view';
 import { createSkiersView } from '../skiers/view';
 import { createTerrainView } from '../terrain/view';
 import { createFpsView } from '../ui/fps';
@@ -16,6 +17,7 @@ describe('VIEW_FACTORIES', () => {
       createResortView,
       createSkiersView,
       createCameraView,
+      createRiderView,
       createLiftUsageView,
       createPisteOverloadView,
       createAudioView,

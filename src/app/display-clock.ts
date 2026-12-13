@@ -5,7 +5,7 @@
 // genau einmal pro Bild weitergestellt. Sie liest den Zustand nur (Tempo, Spielzeit) und schreibt nie hinein.
 import type { GameSpeed } from '../core/state';
 
-/** Anzeige-Spielsekunden pro echter Sekunde bei Tempo 1×: Ein Sessel mit 5 m/s fährt sichtbar rund 3,3 m/s (bis 0.9.32: 2, also 10 m/s; die Gäste wirkten zu schnell, 3× soll so schnell sein wie früher 1×). */
+/** Anzeige-Spielsekunden pro echter Sekunde bei Tempo 1×: Ein Sessel mit 5 m/s fährt sichtbar rund 3,3 m/s (bis 0.9.32: 2, also 10 m/s; Gäste zu schnell, 3× soll so schnell sein wie früher 1×). */
 export const DISPLAY_RATE_BASE = 2 / 3;
 /** Obergrenze der Anzeigegeschwindigkeit bei hohem Tempo (10× liefe sonst mit 6,7); ein Drittel des früheren Werts 12. */
 export const DISPLAY_RATE_MAX = 4;
@@ -44,8 +44,15 @@ export class DisplayClock {
   }
 
   /** Einmal pro Bild, nachdem die Simulationsschritte des Bildes gelaufen sind. */
-  advance(realSeconds: number, speed: GameSpeed, gameTime: number): void {
+  advance(realSeconds: number, speed: GameSpeed, gameTime: number, rate?: number): void {
     const frame = Math.min(Math.max(0, realSeconds), DISPLAY_MAX_FRAME_SECONDS);
+    // Fahrmodus: feste Rate (1 = Echtzeit) ohne Stillstandserkennung, weil die Spielzeit dort nur alle paar Bilder springt.
+    if (rate !== undefined) {
+      this.lastGameTime = gameTime;
+      this.stalledSeconds = 0;
+      this.current += frame * Math.max(0, rate);
+      return;
+    }
     if (this.lastGameTime === null || gameTime !== this.lastGameTime) this.stalledSeconds = 0;
     else this.stalledSeconds += frame;
     this.lastGameTime = gameTime;

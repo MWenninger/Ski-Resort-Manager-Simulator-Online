@@ -4,7 +4,7 @@ import { HOTEL_DEPTH, HOTEL_WIDTH, hotelStage } from '../core/hotel';
 import { hutClearingRadius } from '../core/huts';
 import { deriveSeed, createRng } from '../core/rng';
 import { accessRoadPoints, parkingBlocks, ROAD_WIDTH } from '../core/parking';
-import { exitRampLayout, QUEUE_LANE_WIDTH, queueZonePath, stationFrame, toWorld, type StationKind } from '../core/station-layout';
+import { exitRampLayout, QUEUE_LANE_WIDTH, queueZonePath, STATION_SPECS, stationFrame, toWorld, type StationKind } from '../core/station-layout';
 import type { Garage, Hotel, Hut, Lift, ParkingLot, Piste, Vec2 } from '../core/state';
 import type { Terrain, Zone } from '../core/terrain';
 import { createNoise2D, fbm, smoothstep } from './noise';
@@ -14,7 +14,7 @@ const TREE_SPACING = 10.5;
 /** Zusätzlicher Abstand der Bäume zum Pistenrand in Metern. */
 export const PISTE_CLEARING_MARGIN = 5;
 /** Halbe Breite der Schneise unter einem Lift in Metern. */
-const LIFT_CLEARING_HALF_WIDTH = 10;
+export const LIFT_CLEARING_HALF_WIDTH = 10;
 /** Halbe Breite der Schneise unter der öffentlichen Anfahrtsstraße: halbe Straßenbreite plus Rand wie bei Pisten (4 + 5 = 9 m). */
 export const ROAD_CLEARING_HALF_WIDTH = ROAD_WIDTH / 2 + PISTE_CLEARING_MARGIN;
 /** Um den Ankunftsort bleibt das Tal frei. */
@@ -342,12 +342,33 @@ export class TreeIndex {
   }
 }
 
-/** Freie Fläche um eine Liftstation (m): die größte Station (8er, rund 29 m breit) plus Rand. */
-const STATION_CLEARING_RADIUS = 18;
-/** Freie Fläche um eine Hütte ohne Typ (m): Grundriss rund 22 × 18 m plus Rand; je Hüttentyp gilt `hutClearingRadius` (src/core/huts.ts). */
-const HUT_CLEARING_RADIUS = 18;
-/** Freie Fläche um eine Garage (m): Halle rund 40 × 20 m plus Rand (Drehung egal). */
-const GARAGE_CLEARING_RADIUS = 28;
+/**
+ * Rand um die Halle einer Liftstation (m), wie neben Pisten (Kronen der Randbäume). Inzwischen (Maßstab 1,8 m, Hallen 7–11 m
+ * breit) wird statt eines Kreises mit 18 m Radius eine Kapsel entlang der Stationsachse freigeräumt (`stationClearingRadius`):
+ * ein Kreis um die Mitte deckte die langen, schmalen Hallen (bis 22 × 9 m) nur mit großem Überschuss zur Seite ab.
+ */
+export const STATION_CLEARING_MARGIN = PISTE_CLEARING_MARGIN;
+
+/**
+ * Radius der Rodungskapsel um die Achse einer Station (m): halbe Hallenbreite (beim Schlepplift samt seitlich versetztem
+ * Häuschen) plus `STATION_CLEARING_MARGIN`; 4er 8,5 m, 6er und Gondel 9,5 m, 8er 10,5 m. Die Kapsel läuft von Hallenstirn zu
+ * Hallenstirn und reicht an beiden Enden um den Radius darüber hinaus; Anstell-Zone und Ausstiegsrampe räumen eigene Kapseln frei.
+ */
+export function stationClearingRadius(type: Lift['type']): number {
+  const spec = STATION_SPECS[type];
+  return spec.houseOffset + spec.width / 2 + STATION_CLEARING_MARGIN;
+}
+
+/** Räumt die Halle einer Station frei: Kapsel entlang der Stationsachse (siehe `stationClearingRadius`). */
+function clearStation(index: TreeIndex, lift: Pick<Lift, 'type' | 'bottom' | 'top' | 'middle'>, which: StationKind | 'top', cleared: Uint8Array): void {
+  const frame = stationFrame(lift, which);
+  const half = STATION_SPECS[lift.type].length / 2;
+  index.clearSegment(toWorld(frame, 0, -half), toWorld(frame, 0, half), stationClearingRadius(lift.type), cleared);
+}
+/** Freie Fläche um eine Hütte ohne Typ (m): Berghütte Stufe 1 (10 × 8 m, Reichweite rund 10 m) plus Kronenrand; je Hüttentyp gilt `hutClearingRadius` (src/core/huts.ts). */
+const HUT_CLEARING_RADIUS = 13;
+/** Freie Fläche um eine Garage (m): Halle 22 × 9 m mit den Raupen vor den Toren (Reichweite rund 15 m) plus Kronenrand (Drehung egal). */
+const GARAGE_CLEARING_RADIUS = 18;
 
 /** Rand um die Ausstiegsrampe einer Bergstation (m), in dem ebenfalls kein Baum steht. */
 export const QUEUE_CLEARING_MARGIN = 3;
@@ -377,17 +398,16 @@ function clearQueueZone(index: TreeIndex, lift: Pick<Lift, 'type' | 'bottom' | '
 }
 
 /**
- * Räumt die Ausstiegsrampe an der Bergstation frei: vom Podest an der Wandöffnung bis zum Rampenfuß (parallel zur
+ * Räumt die Ausstiegsrampe an der Bergstation frei: vom Podest an der Wandöffnung bis zum Rampenfuß (quer zur
  * Wand) mit Rand, als Kapsel um die Mittellinie der Rampe (halbe Breite plus `QUEUE_CLEARING_MARGIN` als Radius). Der Schlepplift hat keine Rampe.
  */
 function clearExitRamp(index: TreeIndex, lift: Pick<Lift, 'type' | 'bottom' | 'top' | 'middle'>, cleared: Uint8Array): void {
   const ramp = exitRampLayout(lift.type);
   if (!ramp.hasRamp) return;
   const frame = stationFrame(lift, 'top');
-  const side = (ramp.side0 + ramp.side1) / 2;
   index.clearSegment(
-    toWorld(frame, side, ramp.opening[0]),
-    toWorld(frame, side, ramp.rampEndAlong + QUEUE_CLEARING_MARGIN),
+    toWorld(frame, ramp.side0, ramp.gateAlong),
+    toWorld(frame, ramp.side1 + QUEUE_CLEARING_MARGIN, ramp.gateAlong),
     ramp.width / 2 + QUEUE_CLEARING_MARGIN,
     cleared,
   );
@@ -443,11 +463,10 @@ export function computeClearing(
       if (a && b) index.clearSegment(a, b, LIFT_CLEARING_HALF_WIDTH, cleared);
     }
   }
-  // Stationen (breiter als die Schneise), Hütten und Garagen: Kreis um den Mittelpunkt.
+  // Stationen: Kapsel entlang der Stationsachse; Hütten und Garagen: Kreis um den Mittelpunkt.
   for (const lift of lifts) {
-    for (const station of lift.middle ? [lift.bottom, lift.middle, lift.top] : [lift.bottom, lift.top]) {
-      index.clearSegment(station, station, STATION_CLEARING_RADIUS, cleared);
-    }
+    const kinds: (StationKind | 'top')[] = lift.middle ? ['bottom', 'middle', 'top'] : ['bottom', 'top'];
+    for (const which of kinds) clearStation(index, lift, which, cleared);
     // Anstell-Zone hinter der Talstation und neben der Mittelstation.
     clearQueueZone(index, lift, 'bottom', cleared);
     if (lift.middle) clearQueueZone(index, lift, 'middle', cleared);

@@ -38,6 +38,8 @@ export class GarageRangeView {
   ) {
     this.ring = new DashedLines(terrain, { color: GARAGE_RANGE_COLOR, linewidth: 3, opacity: 0.95, depthTest: false, renderOrder: 997 });
     this.pistes = new DashedLines(terrain, { color: GARAGE_PISTE_COLOR, linewidth: 5, opacity: 0.9, depthTest: false, renderOrder: 996, dashed: false });
+    this.ring.object.name = 'tool-garage-range-ring';
+    this.pistes.object.name = 'tool-garage-range-pistes';
     this.scene.add(this.ring.object, this.pistes.object);
   }
 

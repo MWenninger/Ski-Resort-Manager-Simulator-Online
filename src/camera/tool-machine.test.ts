@@ -5,6 +5,7 @@ import type { Vec2 } from '../core/state';
 import { STATION_SPECS } from '../core/station-layout';
 import { createFixtureState } from '../core/testing/fixture';
 import { findDemolishTarget } from './picking';
+import { EDIT_GRAB_RADIUS, nearestEditPoint } from './tool-preview';
 import { connectionNote, PREVIEW_ID, ToolController, type ToolHost } from './tool-machine';
 
 /** Scheinbarer Spielkern: merkt sich ausgeführte Kommandos, Prüfung lässt sich steuern. */
@@ -140,15 +141,15 @@ describe('Lift-Vorschau: Umriss der Anstell-Zone (nur Anzeige)', () => {
     const outline = preview.zones[0]!;
     expect(outline).toHaveLength(5);
     expect(outline[4]).toEqual(outline[0]);
-    // Fahrtrichtung −z: die Gassen liegen hinter der Station (z > 200), die Treppe mit Kehre inzwischen längs der Wand;
-    // nichts reicht vor die Station (z > 200 − halbe Stationslänge).
+    // Fahrtrichtung −z: inzwischen liegt die Zone als Reihe quer rechts neben der Halle (x > 0, rund 12 m über Rampe
+    // und Podest hinaus); nichts reicht vor die Station (z > 200 − halbe Stationslänge).
     for (const p of outline) expect(p.z).toBeGreaterThan(200 - STATION_SPECS.chair4.length / 2);
-    expect(Math.max(...outline.map((p) => p.z))).toBeGreaterThan(200 + STATION_SPECS.chair4.length / 2);
+    expect(Math.max(...outline.map((p) => p.x))).toBeGreaterThan(STATION_SPECS.chair4.width / 2 + 12);
     // Reine Anzeige: das Kommando bleibt unverändert.
     expect(preview.command).toEqual({ type: 'buildLift', liftType: 'chair4', bottom: { x: 0, z: 200 }, top: { x: 0, z: -100 } });
   });
 
-  it('Gondel mit Mittelstation: Umrisse an Tal- und Mittelstation, die Mittelstation liegt rechts neben ihrer Treppe', () => {
+  it('Gondel mit Mittelstation: Umrisse an Tal- und Mittelstation, beide rechts neben der Halle', () => {
     const tools = new ToolController(createHost());
     tools.setTool('lift');
     tools.setLiftOptions({ type: 'gondola', middle: true });
@@ -161,8 +162,8 @@ describe('Lift-Vorschau: Umriss der Anstell-Zone (nur Anzeige)', () => {
     const zones = tools.preview().zones;
     expect(zones).toHaveLength(2);
     const [bottom, middle] = zones as [Vec2[], Vec2[]];
-    // Fahrtrichtung −z: rechts = +x; die Mittelstation-Zone reicht weiter nach rechts als die der Talstation.
-    expect(Math.max(...middle.map((p) => p.x))).toBeGreaterThan(Math.max(...bottom.map((p) => p.x)));
+    // Fahrtrichtung −z: rechts = +x; beide Zonen sind gleich aufgebaut (inzwischen nicht mehr gespiegelt).
+    expect(Math.max(...middle.map((p) => p.x))).toBeCloseTo(Math.max(...bottom.map((p) => p.x)), 6);
     for (const p of middle) expect(p.z).toBeGreaterThan(-STATION_SPECS.gondola.length / 2);
   });
 
@@ -250,6 +251,29 @@ describe('Werkzeug Piste', () => {
   });
 });
 
+describe('Werkzeug Fahren', () => {
+  const terrain = {
+    heightAt: (_x: number, z: number) => 200 - 0.3 * z,
+    contains: (x: number) => Math.abs(x) <= 3000,
+    zoneAt: (x: number) => (x > 2000 ? 'highAlpine' : 'meadow'),
+  };
+
+  it('Klick ins Gelände liefert den Startpunkt, ohne Kommando', () => {
+    const host = createHost();
+    const tools = new ToolController({ ...host, terrain: terrain as never });
+    tools.setTool('drive');
+    expect(tools.click({ x: 120, z: 340 })).toEqual({ kind: 'drive', x: 120, z: 340 });
+    expect(host.executed).toEqual([]);
+  });
+
+  it('Fels und außerhalb der Karte werden abgelehnt', () => {
+    const tools = new ToolController({ ...createHost(), terrain: terrain as never });
+    tools.setTool('drive');
+    expect(tools.click({ x: 2500, z: 0 })).toMatchObject({ kind: 'rejected' });
+    expect(tools.click({ x: 3500, z: 0 })).toMatchObject({ kind: 'rejected' });
+  });
+});
+
 describe('Werkzeug Abreißen', () => {
   it('findet im Fixture den Lift und die Piste unter der Maus', () => {
     const state = createFixtureState();
@@ -281,6 +305,28 @@ describe('Werkzeug Abreißen', () => {
     expect(outcome.kind).toBe('demolished');
     if (outcome.kind === 'demolished') expect(outcome.refund).toBe(500);
     expect(host.executed).toEqual([{ type: 'demolish', targetId: 'lift-1' }]);
+  });
+
+  it('Pick-Radius folgt dem Zoom: nah trifft nur dicht an der Anlage, weit weg großzügiger', () => {
+    const host = createHost();
+    // Lift 1 steht bei x = 0 (Linie z-parallel); Abstand 15 m zur Linie.
+    const point = { x: 15, z: 50 };
+    const near = new ToolController({ ...host, state: host.state, metersPerPixelAt: () => 0.2 });
+    near.setTool('demolish');
+    expect(near.click(point).kind).toBe('rejected');
+    const far = new ToolController({ ...host, state: host.state, metersPerPixelAt: () => 2 });
+    far.setTool('demolish');
+    far.hover(point);
+    expect(far.preview().target?.id).toBe('lift-1');
+    expect(far.click(point).kind).toBe('demolished');
+  });
+
+  it('Greif-Radius der Pistenpunkte ist ein Parameter, Standard ist EDIT_GRAB_RADIUS', () => {
+    const points = [{ x: 0, z: 0 }];
+    const probe = { x: EDIT_GRAB_RADIUS - 1, z: 0 };
+    expect(nearestEditPoint(points, probe)).toBe(0);
+    expect(nearestEditPoint(points, probe, 5)).toBeNull();
+    expect(nearestEditPoint(points, { x: 4, z: 0 }, 5)).toBe(0);
   });
 
   it('klick ins Leere reißt nichts ab', () => {

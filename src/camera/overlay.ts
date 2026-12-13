@@ -25,12 +25,12 @@ const ZONE_COLOR = 0xe8b923;
 const REACH_COLOR = 0x1d5fd0;
 /** Hervorhebung beim Abreißen (gültig). */
 const DEMOLISH_COLOR = 0xffa31a;
-/** Pisten-Vorschau liegt so hoch über dem Gelände (Meter). */
-const PISTE_LIFT = 3;
+/** Pisten-Vorschau liegt so hoch über dem Gelände (Meter): Maßstab, Gäste 1,8 m, Pistenband ≈ 0,3 m (vorher 3). */
+const PISTE_LIFT = 2;
 /** Schlepplift-Vorschau: so hoch über der Fahrlinie am Boden (Meter). */
-const DRAG_PREVIEW_LIFT = 3;
-/** Abstand der Stützpunkte der Pisten-Linie (Meter). */
-const SAMPLE_SPACING = 15;
+const DRAG_PREVIEW_LIFT = 2;
+/** Abstand der Stützpunkte der Pisten-Linie (Meter); dicht genug für das feine Gelände (10-m-Kacheln). */
+const SAMPLE_SPACING = 10;
 const MAX_SAMPLES_PER_SEGMENT = 250;
 /** Markergröße als Anteil des Kameraabstands. */
 const MARKER_SIZE = 0.007;

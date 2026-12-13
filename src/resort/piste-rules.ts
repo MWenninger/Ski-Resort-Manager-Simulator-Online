@@ -37,7 +37,7 @@ export const PISTE_SAMPLE_SPACING = 10;
 /** Länge, über die das Gefälle für die Schwierigkeit gemittelt wird (m). */
 export const PISTE_SLOPE_WINDOW = 50;
 
-/** Prüfergebnis für Pisten; Schwierigkeit, eingerastete Punkte und Länge stehen seit Version 0.3 im gemeinsamen `Quote`. */
+/** Prüfergebnis für Pisten; Schwierigkeit, eingerastete Punkte und Länge stehen inzwischen im gemeinsamen `Quote`. */
 export type PisteQuote = Quote;
 
 const rejected = (reason: string): Quote => ({ ok: false, cost: 0, reason });

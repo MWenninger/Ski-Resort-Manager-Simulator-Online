@@ -137,9 +137,9 @@ describe('Gebäudeabstände: Grenzwerte von beiden Seiten', () => {
     expect(evaluateGarage(terrain, w, at(GARAGE_MIN_SPACING)).ok).toBe(true);
   });
 
-  it('Garage und Hütte: 44 m abgelehnt, 45 m erlaubt, in beide Richtungen gleich', () => {
+  it('Garage und Hütte: knapp darunter abgelehnt, genau auf dem Tabellenwert erlaubt, in beide Richtungen gleich', () => {
     const limit = BUILDING_CLEARANCE['garage|hut'];
-    expect(limit).toBe(45);
+    expect(limit).toBe(30);
     // neue Garage neben bestehender Hütte
     const withHut = world({ huts: [hutAt(at(0))] });
     expect(evaluateGarage(terrain, withHut, at(limit - 1)).ok).toBe(false);
@@ -150,7 +150,7 @@ describe('Gebäudeabstände: Grenzwerte von beiden Seiten', () => {
     expect(evaluateHut(terrain, withGarage, at(limit)).ok).toBe(true);
   });
 
-  it('Hütte neben Hütte: 49 m abgelehnt, 50 m erlaubt', () => {
+  it('Hütte neben Hütte: knapp darunter abgelehnt, auf dem Tabellenwert erlaubt', () => {
     const limit = BUILDING_CLEARANCE['hut|hut'];
     const w = world({ huts: [hutAt(at(0))] });
     expect(evaluateHut(terrain, w, at(limit - 1)).ok).toBe(false);

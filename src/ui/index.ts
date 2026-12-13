@@ -66,6 +66,11 @@ export const createHud: ViewFactory = (ctx) => {
     setSpeed,
     changePrice,
     togglePanel: (panel) => (panel === 'loan' ? loanPanel : panel === 'day' ? daySummary : pisteTypes).toggle(),
+    // Der Startpunkt (nächster Zubringer, sonst Parkplatz) wird von der Fahr-Ansicht gewählt.
+    startDriving: () => {
+      if (ctx.modalOpen() || ctx.drive.active) return;
+      ctx.drive.enter();
+    },
   });
   const warningBox = el('div', 'hud-warnings');
   // Linke Spalte: Status-Karte, darunter Warnungen und Geld-Meldungen, darunter die Fenster Bilanz, Bank und Pisten.
@@ -152,10 +157,11 @@ export const createHud: ViewFactory = (ctx) => {
   // Leertaste: Pause <-> 1×
   const onKeyDown = (event: KeyboardEvent): void => {
     // Strg/Cmd+Z: letzten Bau rückgängig machen (nicht beim Tippen und nicht bei offenem Dialog).
-    if (isUndoKeyEvent(event) && !event.repeat && !isTextInput(event.target) && openModalCount() === 0) {
+    if (!ctx.drive.active && isUndoKeyEvent(event) && !event.repeat && !isTextInput(event.target) && openModalCount() === 0) {
       undo.handleKey(event);
       return;
     }
+    if (ctx.drive.active) return;
     if (event.code !== 'Space' || event.repeat) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (isTextInput(event.target)) return;

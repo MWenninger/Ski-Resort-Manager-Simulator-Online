@@ -131,7 +131,7 @@ describe('Bauregeln gelten von beiden Seiten', () => {
     const nearHut = game.quote({ type: 'buildLift', liftType: 'chair4', bottom: { x: 310, z: 100 }, top: { x: 310, z: -250 } });
     expect(nearHut.ok).toBe(false);
     expect(nearHut.reason).toBe('Zu nah an einer Hütte');
-    const nearGarage = game.quote({ type: 'buildLift', liftType: 'chair4', bottom: { x: -250, z: 130 }, top: { x: -250, z: -250 } });
+    const nearGarage = game.quote({ type: 'buildLift', liftType: 'chair4', bottom: { x: -250, z: 125 }, top: { x: -250, z: -250 } });
     expect(nearGarage.ok).toBe(false);
     expect(nearGarage.reason).toBe('Zu nah an einer Garage');
     // Piste durch die Hütte

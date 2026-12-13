@@ -2,7 +2,7 @@
 // und jedes entfernte Darstellungsobjekt gibt seine Geometrien frei (Dispose-Zählung).
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import type { ViewContext } from '../app/view';
+import { DriveMode, type ViewContext } from '../app/view';
 import { createFixtureGame, createFixtureTerrain } from '../core/testing/fixture';
 import { createLiftUsage, type Garage, type Hotel, type Hut, type Lift, type Piste } from '../core/state';
 import type { Terrain } from '../core/terrain';
@@ -21,6 +21,7 @@ function setup() {
     renderer: { getSize: (v: THREE.Vector2) => v.set(800, 600) },
     tools: { active: 'none' },
     display: { time: 0 },
+    drive: new DriveMode(),
   } as unknown as ViewContext;
   const view = createResortView(ctx);
   const root = (): THREE.Object3D => scene.getObjectByName('resort')!;
@@ -36,6 +37,7 @@ function setup() {
     });
   };
   return {
+    ctx,
     game,
     terrain,
     scene,
@@ -92,6 +94,39 @@ describe('createResortView (Fake-Szene)', () => {
     t.view.update(0.1);
     t.view.update(0.1);
     expect(childCount(t)).toBe(base + 5);
+    t.view.dispose();
+  });
+
+  it('wechselt die gezeichnete Bodenfläche (Fein-Bereich), setzt das Pistenband dort im selben Aufruf die neuen Höhen', () => {
+    const t = setup();
+    t.game.state.pistes.push(piste('piste-9', 160));
+    t.view.update(0.1);
+    const mesh = t.root().getObjectByName('piste-9') as THREE.Mesh;
+    const pos = mesh.geometry.getAttribute('position');
+    const before = pos.getY(0);
+    // Neue Bodenfunktion 2 m höher, gemeldet für einen Bereich um die ganze Piste.
+    const lifted = (x: number, z: number): number => t.terrain.heightAt(x, z) + 2;
+    t.ctx.drive.setGroundHeight(lifted);
+    t.ctx.drive.groundChanged([{ x0: -1000, z0: -1000, x1: 1000, z1: 1000 }]);
+    expect(pos.getY(0)).toBeCloseTo(lifted(pos.getX(0), pos.getZ(0)) + 0.01, 4);
+    expect(pos.getY(0)).not.toBeCloseTo(before, 1);
+    t.view.dispose();
+  });
+
+  it('Schatten (W1L-b): nur die nahe Stufe der Lifte wirft Schatten, mittlere und ferne nicht', () => {
+    const t = setup();
+    t.game.state.lifts.push(lift('lift-9', 120, 'chair6'));
+    t.view.update(0.1);
+    const group = t.root().children.find((c) => c.name === 'lift-9');
+    if (!group) throw new Error('Lift fehlt');
+    const names = group.children.map((c) => c.name);
+    expect(names).toContain('carriers-near');
+    expect(names).toContain('carriers-mid');
+    for (const child of group.children) {
+      // auch Seile und Glas (Stationsglas, Fahrzeugglas) werfen keinen Schatten.
+      const glass = child.name.startsWith('carrier-glass') || (child.name === '' && child.renderOrder === 1);
+      expect(child.castShadow, child.name || 'Station').toBe(!(/-(mid|far)$/.test(child.name) || child.name === 'cables' || glass));
+    }
     t.view.dispose();
   });
 

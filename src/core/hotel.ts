@@ -38,9 +38,15 @@ export const HOTEL_OPERATING_COST_PER_BED_PER_HOUR = 0.5;
 /** Anteil des Bau- und Ausbauwerts, der beim Abriss erstattet wird (wie bei Hütte und Garage). */
 export const HOTEL_REFUND_RATE = 0.25;
 
-/** Grundriss eines Hotels im Spiel (m, Breite × Tiefe, siehe src/resort/hotel-render.ts). */
-export const HOTEL_WIDTH = 36;
-export const HOTEL_DEPTH = 20;
+/**
+ * Grundriss eines Hotels in echten Metern (Breite × Tiefe, Maßstab Welle C1: vorher 36 × 20 m mit Vergrößerungsfaktor). Das
+ * Modell (src/resort/hotel-render.ts) baut genau diese Maße; Stockwerk 3,0 m, Satteldach 2,2 m Anstieg über der Traufe.
+ */
+export const HOTEL_WIDTH = 30;
+export const HOTEL_DEPTH = 13;
+/** Höhe eines Stockwerks (m) und Anstieg des Satteldachs über der Traufe (m). */
+export const HOTEL_FLOOR_HEIGHT = 3.0;
+export const HOTEL_ROOF_RISE = 2.2;
 /**
  * Lücke zwischen den Grundrissen zweier Hotels (m, Rechteck gegen Rechteck mit Drehung, siehe `hotelsTooClose`): Die Gebäude
  * dürfen knapp nebeneinander stehen (mit dem überstehenden Dach bleiben rund 5 m).
@@ -64,7 +70,7 @@ export const VILLAGE_DEPTH = 300;
 /** Abstand der Dorfzone zur Parkfläche (m). */
 export const VILLAGE_GAP = 30;
 /** Ein Hotel steht mit seinem Mittelpunkt mindestens so weit (m) innerhalb des Zonenrands. */
-export const VILLAGE_MARGIN = 25;
+export const VILLAGE_MARGIN = 15;
 
 export interface VillageZone {
   readonly x0: number;
@@ -91,9 +97,9 @@ export function hotelStage(hotel: Pick<Hotel, 'beds'>): number {
   return Math.max(0, Math.min(HOTEL_MAX_UPGRADES, Math.round((hotel.beds - HOTEL_START_BEDS) / HOTEL_BED_STEP)));
 }
 
-/** Stockwerke eines Hotels: zwei beim Start, je Ausbaustufe zwei mehr (2, 4, 6). */
+/** Stockwerke eines Hotels: drei beim Start, je Ausbaustufe eines mehr (3, 4, 5). */
 export function hotelFloors(hotel: Pick<Hotel, 'beds'>): number {
-  return 2 + 2 * hotelStage(hotel);
+  return 3 + hotelStage(hotel);
 }
 
 /**
@@ -195,8 +201,8 @@ export function hotelWithFreeBed(hotels: readonly Hotel[], used: ReadonlyMap<Id,
   return best;
 }
 
-/** Abstand (m) des Eingangs vor der Hotelfront. */
-export const HOTEL_DOOR_OFFSET = 6;
+/** Abstand (m) des Eingangs vor der Hotelfront (Vorplatz; Tür liegt `HOTEL_DEPTH / 2 + HOTEL_DOOR_OFFSET` = 11,5 m vor der Mitte). */
+export const HOTEL_DOOR_OFFSET = 5;
 
 /** Eingang des Hotels: vor der Front (+z, gedreht wie das Hotel) auf der Straßenseite. Hier erscheinen und gehen die Hotelgäste. */
 export function hotelDoor(hotel: Pick<Hotel, 'position' | 'rotation'>): Vec2 {

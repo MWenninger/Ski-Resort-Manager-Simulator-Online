@@ -96,7 +96,7 @@ export function listFiles(dir: string, accept: (name: string) => boolean = () =>
   return found.sort();
 }
 
-/** Zeile an eine Datei anhängen (legt das Verzeichnis an); tut nichts außerhalb von Node. Für Messläufe nach `tmp/`. */
+/** Zeile an eine Datei anhängen (legt das Verzeichnis an); tut nichts außerhalb von Node. */
 export function appendLine(path: string, line: string): void {
   const fs = nodeFs();
   if (!fs) return;

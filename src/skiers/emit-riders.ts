@@ -2,7 +2,7 @@
 // (stehend; Gondel: in der geschlossenen Kabine, nicht gezeigt). Inzwischen erst ab der Einstiegslinie (vorher steht die Gruppe
 // aus `emitBoarding` dort).
 import { carrierPosition } from '../core/carrier-motion';
-import { riderPoint } from '../core/geometry';
+import { LIFT_LINE_SPECS, riderPoint } from '../core/geometry';
 import { hashUnit } from '../core/hash';
 import { LOAD_ALONG, SEAT_WIDTH, SEATS_PER_CARRIER } from '../core/station-layout';
 import { seatOccupied, skillFromShares } from './display-flow';
@@ -14,7 +14,7 @@ import { isChair, VISIBLE_FRACTION } from './lift-flow';
 const MIN_PATH_LENGTH = 1e-6;
 
 export function emitRiders(ec: EmitContext, flows: FlowState): void {
-  const { put, state, displayTime } = ec;
+  const { put, state, displayTime, playerSeat } = ec;
   for (const lift of state.lifts) {
     const flow = flows.liftFlows.get(lift.id);
     if (!flow || lift.type === 'gondola' || flow.fraction <= VISIBLE_FRACTION) continue;
@@ -27,11 +27,14 @@ export function emitRiders(ec: EmitContext, flows: FlowState): void {
       const seated = isChair(lift.type);
       let p: { x: number; y: number; z: number } | null = null;
       for (let seat = 0; seat < seats; seat++) {
+        if (playerSeat && playerSeat.liftId === lift.id && playerSeat.carrier === c && playerSeat.seat === seat) continue;
         if (!seatOccupied(lift.id, c, carrier.lap, seat, flow.fraction)) continue;
         if (!p) p = riderPoint(flow.path, carrier.along / Math.max(MIN_PATH_LENGTH, flow.path.length));
         const side = flow.cableOffset + (seat - (seats - 1) / 2) * SEAT_WIDTH;
         const skill = skillFromShares(hashUnit(`${lift.id}:${c}:${carrier.lap}`, `skill${seat}`), flow.skills);
-        put(p.x + flow.rightX * side, p.y, p.z + flow.rightZ * side, flow.heading, skill, seated);
+        // Seilanker: der Strang (nicht der Platz) über dem Sitzpunkt; Fahrzeug und Gäste wachsen um denselben Punkt.
+        const anchor = seated ? { x: p.x + flow.rightX * flow.cableOffset, y: p.y + LIFT_LINE_SPECS[lift.type].riderOffset, z: p.z + flow.rightZ * flow.cableOffset } : undefined;
+        put(p.x + flow.rightX * side, p.y, p.z + flow.rightZ * side, flow.heading, skill, seated, anchor);
       }
     }
   }

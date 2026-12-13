@@ -163,19 +163,19 @@ describe('Hotel bauen', () => {
 });
 
 describe('Ausbaustufen', () => {
-  it('je Stufe +HOTEL_BED_STEP Betten und zwei Stockwerke mehr, höchstens zwei Stufen (300 Betten), Preis je Stufe', () => {
+  it('je Stufe +HOTEL_BED_STEP Betten und ein Stockwerk mehr, höchstens zwei Stufen (300 Betten), Preis je Stufe', () => {
     const game = villageGame();
     game.execute({ type: 'buildHotel', position: { x: -100, z: 300 } });
     const hotel = game.state.hotels[0] as Hotel;
     const id = hotel.id;
-    expect(hotelFloors(hotel)).toBe(2);
+    expect(hotelFloors(hotel)).toBe(3);
     for (let stage = 1; stage <= HOTEL_MAX_UPGRADES; stage++) {
       const before = game.state.economy.balance;
       expect(game.quote({ type: 'upgradeHotel', hotelId: id })).toEqual({ ok: true, cost: HOTEL_UPGRADE_COST });
       expect(game.execute({ type: 'upgradeHotel', hotelId: id }).ok).toBe(true);
       expect(hotel.beds).toBe(HOTEL_START_BEDS + stage * HOTEL_BED_STEP);
       expect(hotelStage(hotel)).toBe(stage);
-      expect(hotelFloors(hotel)).toBe(2 + 2 * stage);
+      expect(hotelFloors(hotel)).toBe(3 + stage);
       expect(game.state.economy.balance).toBe(before - HOTEL_UPGRADE_COST);
     }
     expect(hotel.beds).toBe(HOTEL_MAX_BEDS);

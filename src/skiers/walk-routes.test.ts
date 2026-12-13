@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { hotelDoor } from '../core/hotel';
 import type { Hotel, Hut, Lift, ParkingLot, Piste } from '../core/state';
 import { FLOW_WALK_SPEED, walkAlong } from './display-flow';
-import { walkAnchors, walkRouteFor, WALK_ANCHOR_RADIUS } from './walk-routes';
+import { hutDoor } from '../core/huts';
+import { hutDoorRoute, walkAnchors, walkRouteFor, WALK_ANCHOR_RADIUS } from './walk-routes';
 
 const parking: ParkingLot = { position: { x: 0, z: 1000 }, capacity: 100 };
 const lift = { id: 'lift-1', bottom: { x: 100, z: 250 }, top: { x: 100, z: -150 } } as unknown as Lift;
@@ -65,5 +66,28 @@ describe('walkAlong', () => {
     expect(step).toBeLessThanOrEqual(FLOW_WALK_SPEED[1] + 1e-6);
     expect(walkAlong('k', 1e6, length)).toBeLessThan(length);
     expect(walkAlong('k', 0, 0)).toBe(0);
+  });
+
+  it('Einkehrende gehen zur Hüttentür (nicht zum Ring), nie von der Hüttenmitte aus; am Ende steigen sie auf die Veranda', () => {
+    const hut = { id: 'hut-1', type: 'lodge', level: 1, position: { x: 100, z: 100 }, builtAt: 0 } as Hut;
+    const anchors = walkAnchors({ ...world, huts: [hut] });
+    const route = hutDoorRoute(anchors, { x: 100, z: 104 }, hut);
+    expect(route).not.toBeNull();
+    expect(route?.points[route.points.length - 1]).toEqual(hutDoor(hut));
+    // Start nicht die Hüttenmitte (liegt hinter der Tür), sondern eine Anlage außerhalb der Hütte
+    expect(route?.points[0]).not.toEqual(hut.position);
+    expect(route?.floor?.at).toEqual(hut.position);
+    expect(route?.floor?.rise).toBeGreaterThan(0.9);
+  });
+
+  it('Hotel: Ankunft beginnt am Eingang, Abreise endet am Eingang (niemand wartet davor)', () => {
+    const hotel: Hotel = { id: 'hotel-1', name: 'Hotel 1', position: { x: 60, z: 280 }, rotation: 0.4, beds: 150, builtAt: 0 };
+    const door = hotelDoor(hotel);
+    const anchors = walkAnchors({ ...world, hotels: [hotel] });
+    // Ankunft: Gast nahe am Eingang (±8 m Streuung) geht zur Talstation: Weg startet an der Tür
+    expect(walkRouteFor(anchors, { x: door.x + 6, z: door.z - 5 }, lift.bottom)?.points[0]).toEqual(door);
+    // Abreise: Ziel ist der Eingang, der Weg endet dort (der Gast wird beim Eintreffen entfernt)
+    const leaving = walkRouteFor(anchors, { x: door.x + 30, z: door.z + 40 }, door);
+    expect(leaving?.points[leaving.points.length - 1]).toEqual(door);
   });
 });

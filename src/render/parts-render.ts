@@ -21,11 +21,12 @@ function paint(geometry: THREE.BufferGeometry, color: THREE.Color): THREE.Buffer
 export class PartBuilder {
   private readonly parts: THREE.BufferGeometry[] = [];
 
-  /** Box mit Mittelpunkt `center`, Kantenlängen `size` (x, y, z) und Drehung um die Höhenachse. */
-  box(center: THREE.Vector3, size: THREE.Vector3, yaw: number, color: number): void {
+  /** Box mit Mittelpunkt `center`, Kantenlängen `size` (x, y, z), Drehung um die Höhenachse und wahlweise um die Querachse (`pitch`, wie `rbox`). */
+  box(center: THREE.Vector3, size: THREE.Vector3, yaw: number, color: number, pitch = 0): void {
     const geometry = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const rotation = pitch === 0 ? new THREE.Quaternion().setFromAxisAngle(UP, yaw) : new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
     geometry.applyMatrix4(
-      new THREE.Matrix4().compose(center, new THREE.Quaternion().setFromAxisAngle(UP, yaw), new THREE.Vector3(1, 1, 1)),
+      new THREE.Matrix4().compose(center, rotation, new THREE.Vector3(1, 1, 1)),
     );
     this.parts.push(paint(geometry, new THREE.Color(color)));
   }

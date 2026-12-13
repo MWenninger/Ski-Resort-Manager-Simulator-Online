@@ -15,8 +15,9 @@ import { HOTEL_START_BEDS } from '../core/hotel';
 import { hutSpec } from '../core/huts';
 import { queueZoneOutline, stationFrame } from '../core/station-layout';
 import { circleOutline, hutReachOutlines } from '../resort/reach-outline';
-import { previewLiftLeveling, type LevelStation } from '../resort/station-leveling';
+import { previewLiftLeveling, type LevelPreviewStation, type LevelStation } from '../resort/station-leveling';
 import { evaluateMiddleStation, LIFT_TYPE_SPECS, PISTE_WIDTH, snapPisteEndpoints } from '../resort/rules';
+import { grabRadiusFor, pickRadiusFor } from './pick-radius';
 import { distanceToPolyline, findDemolishTarget, PICK_RADIUS, type DemolishTarget } from './picking';
 import { NUMBER_FORMAT } from '../core/format';
 
@@ -33,8 +34,23 @@ export interface ToolHost {
   };
   /** Gelände (Höhenprüfung der Umstiege und Tal-Regel in der Verbindungs-Vorschau); fehlt in einfachen Tests. */
   readonly terrain?: Terrain;
+  /**
+   * Meter je Bildschirm-Pixel am Geländepunkt (aus Kamera und Bildhöhe): daraus folgen die Pick-Radien. Fehlt es
+   * (Tests, Hosts ohne Kamera), gelten die festen Standardwerte `PICK_RADIUS` und `EDIT_GRAB_RADIUS`.
+   */
+  metersPerPixelAt?(point: Vec2): number;
   quote(command: Command): Quote;
   execute(command: Command): CommandResult;
+}
+
+/** Pick-Radius (m) für Abreißen, Info und Piste wählen am Punkt: bildschirmrelativ, sonst `PICK_RADIUS`. */
+export function pickRadiusAt(host: Pick<ToolHost, 'metersPerPixelAt'>, point: Vec2): number {
+  return host.metersPerPixelAt ? pickRadiusFor(host.metersPerPixelAt(point)) : PICK_RADIUS;
+}
+
+/** Greif-Radius (m) für Pistenpunkte beim Bearbeiten am Punkt: bildschirmrelativ, sonst `EDIT_GRAB_RADIUS`. */
+export function grabRadiusAt(host: Pick<ToolHost, 'metersPerPixelAt'>, point: Vec2): number {
+  return host.metersPerPixelAt ? grabRadiusFor(host.metersPerPixelAt(point)) : EDIT_GRAB_RADIUS;
 }
 
 export type PreviewStatus = 'valid' | 'invalid' | 'neutral';
@@ -117,13 +133,19 @@ export function startNote(
 
 const LEVEL_STATION_NAMES: Readonly<Record<LevelStation, string>> = { bottom: 'Talstation', middle: 'Mittelstation', top: 'Bergstation' };
 
-/** Hinweis, dass der Bau das Gelände unter Stationen ebnet (null: nichts wird geebnet). */
-export function levelNote(stations: readonly LevelStation[]): string | null {
+/**
+ * Hinweis, dass der Bau das Gelände unter Stationen herrichtet (null: nichts Nennenswertes). Mit `details` folgen tiefster
+ * Einschnitt und höchste Aufschüttung über alle genannten Stationen (gerundet auf ganze Meter, ab 1 m).
+ */
+export function levelNote(stations: readonly LevelStation[], details: readonly LevelPreviewStation[] = []): string | null {
   const names = stations.map((s) => LEVEL_STATION_NAMES[s]);
   if (names.length === 0) return null;
-  if (names.length === 1) return `Gelände unter der ${names[0]} wird geebnet`;
   const last = names[names.length - 1];
-  return `Gelände unter ${names.slice(0, -1).join(', ')} und ${last} wird geebnet`;
+  const text = names.length === 1 ? `Gelände unter der ${names[0]} wird geebnet` : `Gelände unter ${names.slice(0, -1).join(', ')} und ${last} wird geebnet`;
+  const cut = Math.round(Math.max(0, ...details.map((d) => d.maxCut)));
+  const fill = Math.round(Math.max(0, ...details.map((d) => d.maxFill)));
+  const parts = [cut >= 1 ? `Einschnitt bis ${cut} m` : '', fill >= 1 ? `Aufschüttung bis ${fill} m` : ''].filter(Boolean);
+  return parts.length > 0 ? `${text} (${parts.join(', ')})` : text;
 }
 
 function withNote(text: string, note: string | null): string {
@@ -202,9 +224,9 @@ export function terraformCommand(host: Pick<ToolHost, 'terrain'>, opts: Terrafor
 }
 
 /** Piste (kein Lift) nahe am Punkt; null wenn keine. */
-export function findPiste(host: Pick<ToolHost, 'state'>, point: Vec2): { id: Id; points: readonly Vec2[]; width: number } | null {
+export function findPiste(host: Pick<ToolHost, 'state' | 'metersPerPixelAt'>, point: Vec2): { id: Id; points: readonly Vec2[]; width: number } | null {
   let best: { id: Id; points: readonly Vec2[]; width: number } | null = null;
-  let bestDistance = PICK_RADIUS;
+  let bestDistance = pickRadiusAt(host, point);
   for (const piste of host.state.pistes) {
     const d = distanceToPolyline(point, piste.points);
     if (d <= bestDistance) {
@@ -216,9 +238,9 @@ export function findPiste(host: Pick<ToolHost, 'state'>, point: Vec2): { id: Id;
 }
 
 /** Punkt der Arbeitskopie nahe am Klick (Index) oder null. */
-export function nearestEditPoint(editPoints: readonly Vec2[], point: Vec2): number | null {
+export function nearestEditPoint(editPoints: readonly Vec2[], point: Vec2, radius: number = EDIT_GRAB_RADIUS): number | null {
   let best: number | null = null;
-  let bestDistance = EDIT_GRAB_RADIUS;
+  let bestDistance = radius;
   editPoints.forEach((p, index) => {
     const d = Math.hypot(p.x - point.x, p.z - point.z);
     if (d <= bestDistance) {
@@ -281,6 +303,7 @@ class PreviewBuilder {
         return this.previewInfo(base);
       case 'demolish':
         return this.previewDemolish(base);
+      case 'drive':
       case 'none':
         return base;
     }
@@ -353,7 +376,7 @@ class PreviewBuilder {
       zones: [...this.zoneOutlines(bottom, this.s.hoverPoint, middle), ...(leveling?.outlines ?? [])],
       status: quote.ok ? 'valid' : 'invalid',
       text: withNote(quote.ok ? `${name} · ${formatMoney(quote.cost)}${quote.costNote ? ` (${quote.costNote})` : ''}` : (quote.reason ?? 'Nicht möglich'), connectionNote(connections)),
-      hint: quote.ok ? [`${stats} · Klick setzt die Bergstation`, levelNote(leveling?.stations ?? [])].filter(Boolean).join(' · ') : stats,
+      hint: quote.ok ? [`${stats} · Klick setzt die Bergstation`, levelNote(leveling?.stations ?? [], leveling?.details ?? [])].filter(Boolean).join(' · ') : stats,
     };
   }
 
@@ -573,14 +596,14 @@ class PreviewBuilder {
   }
 
   private previewInfo(base: ToolPreview): ToolPreview {
-    const target = this.s.hoverPoint ? findDemolishTarget(this.host.state, this.s.hoverPoint, PICK_RADIUS, true) : null;
+    const target = this.s.hoverPoint ? findDemolishTarget(this.host.state, this.s.hoverPoint, pickRadiusAt(this.host, this.s.hoverPoint), true) : null;
     // Leeres Gelände: kein Label, der Bedienhinweis steht im Werkzeug-Hinweis über der Leiste.
     if (!target) return { ...base, text: '' };
     return { ...base, target, text: target.name, hint: 'Klick: Info-Fenster', status: 'neutral' };
   }
 
   private previewDemolish(base: ToolPreview): ToolPreview {
-    const target = this.s.hoverPoint ? findDemolishTarget(this.host.state, this.s.hoverPoint, PICK_RADIUS) : null;
+    const target = this.s.hoverPoint ? findDemolishTarget(this.host.state, this.s.hoverPoint, pickRadiusAt(this.host, this.s.hoverPoint)) : null;
     if (!target) return { ...base, text: '' };
     const command: Command = { type: 'demolish', targetId: target.id };
     const quote = this.host.quote(command);

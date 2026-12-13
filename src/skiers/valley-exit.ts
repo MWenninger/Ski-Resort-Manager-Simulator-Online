@@ -199,8 +199,8 @@ export function exitStepsAtTop(plan: ExitPlan, net: Network, terrain: Terrain, i
 }
 
 /**
- * Endet von dieser Bergstation aus eine zum Können passende Strecke im Tal? Dann fahren Heimgehende Ski (sonst
- * hieße es Abfahrt) und folgen nicht dem Talweg. Braucht das Gelände für die Tal-Regel.
+ * Endet von dieser Bergstation aus eine zum Können passende Strecke im Tal? Dann fahren Heimgehende Ski (Entscheidung
+ *: „sonst heißt es Abfahrt“) und folgen nicht dem Talweg. Braucht das Gelände für die Tal-Regel.
  */
 export function pisteReachesValley(info: LiftInfo, skill: SkillLevel, terrain: Terrain): boolean {
   return info.pistes.some((p) => suitsSkill(skill, p.piste.difficulty) && isInValley(terrain, p.end));

@@ -211,11 +211,13 @@ describe('nichts zerstören', () => {
   it('ein Lift, der danach zu steil wäre, verhindert die Änderung; Name steht im Grund', () => {
     const { game, terrain } = createSharedTestGame(100_000_000);
     expect(game.execute({ type: 'buildLift', liftType: 'chair4', bottom: { x: -500, z: 1000 }, top: { x: -500, z: 300 } }).ok).toBe(true);
+    // Der Liftbau kann die Stationen schon geebnet haben (inzwischen auf üblichen Hängen); danach ändert sich nichts mehr.
+    const revision = game.state.terrain.revision;
     const mid = { x: -500, z: 650 };
     const result = shape(game, 'level', [mid], 60, terrain.heightAt(mid.x, mid.z) + 40);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain('Sessellift 1');
-    expect(game.state.terrain.revision).toBe(0);
+    expect(game.state.terrain.revision).toBe(revision);
     // sanfte Änderung neben der Trasse geht
     expect(shape(game, 'raise', [{ x: -700, z: 650 }], 20).ok).toBe(true);
   });
@@ -311,6 +313,8 @@ describe('nichts zerstören', () => {
   it('eine Station auf einem Hang zwischen 0,6 und 0,9 ist abgelehnt, der Liftname steht im Grund', () => {
     const { game, terrain } = createSharedTestGame(100_000_000);
     expect(game.execute({ type: 'buildLift', liftType: 'chair4', bottom: BOTTOM, top: TOP }).ok).toBe(true);
+    // Der Liftbau kann die Stationen schon geebnet haben (inzwischen auf üblichen Hängen); danach ändert sich nichts mehr.
+    const revision = game.state.terrain.revision;
     const p = { x: BOTTOM.x + 20, z: BOTTOM.z };
     const request = { mode: 'level' as const, points: [p], radius: 20, targetHeight: terrain.heightAt(p.x, p.z) - 12 };
     const plan = planTerraform(terrain, game.state.terrain.deltas, request);
@@ -323,7 +327,7 @@ describe('nichts zerstören', () => {
     expect(quote.ok).toBe(false);
     expect(quote.reason).toContain('Sessellift 1');
     expect(quote.reason).toContain('Station zu steil');
-    expect(game.state.terrain.revision).toBe(0);
+    expect(game.state.terrain.revision).toBe(revision);
   }, 60_000);
 
   it('ein schon vorher ungültiger Lift blockiert eine Änderung in seiner Nähe nicht', () => {

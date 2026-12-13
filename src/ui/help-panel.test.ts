@@ -42,4 +42,24 @@ describe('Hilfetext', () => {
       expect(keys).toContain(expected);
     }
   });
+
+  it('der Abschnitt „Fahren“ nennt die Fahrtasten und erwähnt die Taste G nicht mehr', () => {
+    const drive = HELP_SECTIONS.find((section) => section.title === 'Fahren');
+    expect(drive).toBeDefined();
+    const texts = (drive?.table ?? []).flatMap(([a, b]) => [a, b]);
+    const keys = texts.flatMap((text) => parseHelpText(text).filter((part) => part.kind === 'key').map((part) => part.text));
+    for (const expected of ['A', 'D', 'S', 'W', 'E', 'R', 'M', 'Umschalt', 'Leertaste', 'Escape']) expect(keys).toContain(expected);
+    expect(keys).not.toContain('G');
+    expect(texts.join(' ')).toContain('Werkzeug „Fahren“');
+  });
+
+  it('keine Hilfe nennt die Taste G', () => {
+    for (const section of HELP_SECTIONS) {
+      const texts = [...(section.items ?? []), ...(section.table ?? []).flatMap(([a, b]) => [a, b])];
+      for (const text of texts) {
+        expect(plainHelpText(text)).not.toMatch(/Taste G(?![\p{L}])/u);
+        expect(parseHelpText(text).filter((part) => part.kind === 'key').map((part) => part.text)).not.toContain('G');
+      }
+    }
+  });
 });

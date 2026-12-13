@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { listFiles, requireFs, requirePath, requireUrl } from '../testing/node';
 
-// Prüft die Gestaltungsregeln (Abschnitte Farben, Schrift, Raster): Im CSS stehen außerhalb von
+// Prüft die Gestaltungsregeln der Oberfläche: Im CSS stehen außerhalb von
 // `:root` keine festen Farben, Schriftgrößen, Ecken und Ebenen, nur `var(--…)`.
 // Node-Module ohne @types/node über `testing/node.ts`.
 

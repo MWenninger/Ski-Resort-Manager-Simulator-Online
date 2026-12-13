@@ -4,7 +4,7 @@ import { planStationLeveling, levelObstacles } from '../resort/station-leveling'
 import { createSharedTestGame } from '../testing/test-resort';
 import { buildPreview, levelNote, type PreviewState } from './tool-preview';
 
-// Ebnungs-Hinweis in der Lift-Vorschau: Text und Umriss nur bei Ebnung, die Vorschau ändert nichts.
+// Herrichtungs-Hinweis in der Lift-Vorschau: Text und Umriss nur bei spürbarer Herrichtung, die Vorschau ändert nichts.
 
 const previewState = (bottom: Vec2, top: Vec2): PreviewState => ({
   tool: 'lift',
@@ -35,14 +35,27 @@ describe('levelNote', () => {
     expect(levelNote(['bottom'])).toBe('Gelände unter der Talstation wird geebnet');
     expect(levelNote(['bottom', 'top'])).toBe('Gelände unter Talstation und Bergstation wird geebnet');
     expect(levelNote(['bottom', 'middle', 'top'])).toBe('Gelände unter Talstation, Mittelstation und Bergstation wird geebnet');
+    expect(levelNote(['bottom', 'top'], [{ which: 'bottom', maxCut: 6.3, maxFill: 0.4 }, { which: 'top', maxCut: 2, maxFill: 4.6 }])).toBe(
+      'Gelände unter Talstation und Bergstation wird geebnet (Einschnitt bis 6 m, Aufschüttung bis 5 m)',
+    );
   });
 });
 
 describe('Lift-Vorschau: Ebnung', () => {
-  it('normaler Hang: kein Hinweis, nur die Zone der Talstation', () => {
-    const { game } = createSharedTestGame();
-    const bottom = { x: 0, z: 1050 };
-    const p = buildPreview(game, previewState(bottom, { x: 0, z: 150 }));
+  it('Schlepplift: kein Hinweis, nur die Zone der Talstation (ebenes Gelände: siehe resort/station-leveling.test.ts)', () => {
+    const { game, terrain } = createSharedTestGame();
+    let found: { bottom: Vec2; top: Vec2 } | null = null;
+    for (let z = 1500; z >= -1500 && !found; z -= 40) {
+      for (let x = -1800; x <= 1800 && !found; x += 40) {
+        const up = uphill(terrain.heightAt, { x, z });
+        const bottom = { x, z };
+        const top = { x: Math.round(x + up.x * 300), z: Math.round(z + up.z * 300) };
+        if (game.quote({ type: 'buildLift', liftType: 'drag', bottom, top }).ok) found = { bottom, top };
+      }
+    }
+    if (!found) throw new Error('kein Ort für einen Schlepplift');
+    const state = previewState(found.bottom, found.top);
+    const p = buildPreview(game, { ...state, lift: { type: 'drag', middle: false } });
     expect(p.status).toBe('valid');
     expect(p.hint ?? '').not.toContain('geebnet');
     expect(p.zones).toHaveLength(1);
@@ -71,8 +84,10 @@ describe('Lift-Vorschau: Ebnung', () => {
     expect(p.status).toBe('valid');
     expect(p.hint).toContain('Gelände unter');
     expect(p.hint).toContain('geebnet');
-    // Zone der Talstation plus mindestens ein Ebnungs-Umriss.
-    expect(p.zones.length).toBeGreaterThanOrEqual(2);
+    expect(p.hint).toContain('Einschnitt bis');
+    expect(p.hint).toContain('Aufschüttung bis');
+    // Zone der Talstation plus je hergerichteter Station Ebene und äußerer Böschungsrand.
+    expect(p.zones.length).toBeGreaterThanOrEqual(3);
     // Zweiter Aufruf (Zwischenspeicher) liefert dasselbe; nichts hat sich geändert.
     expect(buildPreview(game, previewState(found.bottom, found.top)).hint).toBe(p.hint);
     expect(JSON.stringify(state)).toBe(before);

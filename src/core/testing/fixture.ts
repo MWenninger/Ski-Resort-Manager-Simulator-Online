@@ -4,6 +4,7 @@ import { Game } from '../game';
 import { createInitialState } from '../initial-state';
 import { createLiftUsage, type GameState } from '../state';
 import type { Terrain, Zone } from '../terrain';
+import { deltaAt, TERRAIN_GRID_STEP, TERRAIN_MAP_DEPTH, TERRAIN_MAP_WIDTH } from '../terrain-edits';
 
 /** Kantenlänge der Fixture-Karte in Metern. */
 export const FIXTURE_SIZE = 1000;
@@ -15,24 +16,58 @@ export const FIXTURE_SLOPE = 0.3;
 /** Testgelände als Formel: alles außer der Änderungsschicht (Terraforming). */
 export type AnalyticTerrain = Omit<Terrain, 'revision' | 'baseHeightAt' | 'setDeltas' | 'withDeltas'>;
 
+/** Höchstes Gefälle, auf dem gebaut werden darf (wie `MAX_BUILD_SLOPE` in src/terrain/generate.ts; core darf das nicht importieren). */
+const STATIC_MAX_BUILD_SLOPE = 0.9;
+
 /**
- * Ergänzt ein Formel-Testgelände um den Vertrag der Änderungsschicht: Es bleibt unveränderlich (Revision 0,
- * Basis = Höhe). Eine leere Schicht wird angenommen, Änderungen lösen einen Fehler aus (Terraforming nur auf dem
- * Raster-Gelände aus src/terrain/).
+ * Ergänzt ein Formel-Testgelände um den Vertrag der Änderungsschicht (Basis = Formel). Bis Paket B1 löste jede Änderung einen
+ * Fehler aus; seit die Stationen echte Maße haben (Deck 2,0 m), ebnet der Liftbau schon auf üblichen Hängen (ab 17 bis 32 %,
+ * src/resort/station-leveling.ts), auch auf dem 30-%-Hang des Fixtures. Darum trägt das Testgelände jetzt eine echte Schicht:
+ * Höhe = Formel + bilinear interpolierte Deltas des 10-m-Rasters (`TERRAIN_GRID_STEP`, wie src/terrain/); Gefälle und
+ * Bebaubarkeit folgen dort, wo sich etwas geändert hat, aus Differenzen der Höhe (Bebaubarkeit zusätzlich bis 90 % Gefälle),
+ * sonst aus der Formel. Die Zone bleibt die der Basis.
  */
-export function staticTerrain(terrain: AnalyticTerrain): Terrain {
-  const reject = (deltas: Readonly<Record<string, number>>): void => {
-    if (Object.keys(deltas).length > 0) throw new Error('Testgelände ohne Änderungsschicht');
+export function staticTerrain(terrain: AnalyticTerrain, initial: Readonly<Record<string, number>> = {}, initialRevision = 0): Terrain {
+  let layer: Readonly<Record<string, number>> = initial;
+  let empty = Object.keys(initial).length === 0;
+  let revision = initialRevision;
+  const halfW = TERRAIN_MAP_WIDTH / 2;
+  const halfD = TERRAIN_MAP_DEPTH / 2;
+  const delta = (x: number, z: number): number => {
+    if (empty) return 0;
+    const fx = (Math.max(-halfW, Math.min(halfW, x)) + halfW) / TERRAIN_GRID_STEP;
+    const fz = (Math.max(-halfD, Math.min(halfD, z)) + halfD) / TERRAIN_GRID_STEP;
+    const i = Math.floor(fx);
+    const j = Math.floor(fz);
+    const tx = fx - i;
+    const tz = fz - j;
+    return (
+      (deltaAt(layer, i, j) * (1 - tx) + deltaAt(layer, i + 1, j) * tx) * (1 - tz) +
+      (deltaAt(layer, i, j + 1) * (1 - tx) + deltaAt(layer, i + 1, j + 1) * tx) * tz
+    );
   };
+  const heightAt = (x: number, z: number): number => terrain.heightAt(x, z) + delta(x, z);
+  const e = TERRAIN_GRID_STEP;
+  /** Liegt um (x, z) eine Änderung? Dann rechnen Gefälle und Bebaubarkeit aus der geänderten Höhe. */
+  const touched = (x: number, z: number): boolean =>
+    !empty && (delta(x, z) !== 0 || delta(x + e, z) !== 0 || delta(x - e, z) !== 0 || delta(x, z + e) !== 0 || delta(x, z - e) !== 0);
+  const slopeAt = (x: number, z: number): number =>
+    touched(x, z) ? Math.hypot(heightAt(x + e, z) - heightAt(x - e, z), heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e) : terrain.slopeAt(x, z);
   const result: Terrain = {
     ...terrain,
-    revision: 0,
-    baseHeightAt: terrain.heightAt,
-    setDeltas: (deltas) => reject(deltas),
-    withDeltas: (deltas) => {
-      reject(deltas);
-      return result;
+    get revision(): number {
+      return revision;
     },
+    heightAt,
+    slopeAt,
+    isBuildable: (x, z) => terrain.isBuildable(x, z) && (!touched(x, z) || slopeAt(x, z) <= STATIC_MAX_BUILD_SLOPE),
+    baseHeightAt: terrain.heightAt,
+    setDeltas: (deltas, next) => {
+      layer = deltas;
+      empty = Object.keys(deltas).length === 0;
+      revision = next;
+    },
+    withDeltas: (deltas, next) => staticTerrain(terrain, deltas, next ?? revision + 1),
   };
   return result;
 }

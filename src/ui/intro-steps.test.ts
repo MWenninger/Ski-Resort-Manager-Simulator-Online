@@ -29,7 +29,7 @@ describe('Einführung', () => {
   });
 
   it('jedes Bau-Werkzeug hat einen Hinweis, „none“ keinen', () => {
-    const tools: ToolId[] = ['lift', 'piste', 'edit', 'hut', 'garage', 'terraform', 'land', 'info', 'demolish'];
+    const tools: ToolId[] = ['lift', 'piste', 'edit', 'hut', 'garage', 'terraform', 'land', 'info', 'demolish', 'drive'];
     for (const tool of tools) expect(TOOL_HINTS[tool]).toBeTruthy();
     expect(TOOL_HINTS.none).toBeNull();
   });

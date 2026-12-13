@@ -2,12 +2,14 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CLOSE_SECONDS, OPEN_SECONDS } from '../core/day';
-import { dayFraction, sunAt, type SunState } from './lighting';
+import { CAMERA_NEAR, CASCADE_ANCHOR, cameraFar, dayFraction, installCascadeShadowChunk, SHADOW_NORMAL_BIAS, skyDomeRadius, sunAt, type SunState } from './lighting';
 
 const fresh = (): SunState => ({
   direction: new THREE.Vector3(),
   sunColor: new THREE.Color(),
   sunIntensity: 0,
+  skyColor: new THREE.Color(),
+  groundColor: new THREE.Color(),
   skyIntensity: 0,
   haze: new THREE.Color(),
   sunHaze: new THREE.Color(),
@@ -57,6 +59,48 @@ describe('Himmels- und Dunstfarben des Tages', () => {
     for (const state of [edge, noon]) {
       expect(state.zenith.b).toBeGreaterThan(state.zenith.r);
       expect(state.skyLow.r + state.skyLow.g + state.skyLow.b).toBeGreaterThan(state.zenith.r + state.zenith.g + state.zenith.b);
+    }
+  });
+});
+
+describe('Maßstab: Tiefenpuffer und Schatten', () => {
+  const map = { width: 6000, depth: 4000 };
+
+  it('near 4: Tiefenauflösung bei 1.000 m besser als 2 cm, bei 3.000 m besser als 20 cm (24 Bit)', () => {
+    const far = cameraFar(map);
+    const resolution = (z: number): number => (z * z) / (CAMERA_NEAR * (1 - CAMERA_NEAR / far) * 2 ** 24);
+    expect(resolution(1000)).toBeLessThan(0.02);
+    expect(resolution(3000)).toBeLessThan(0.2);
+  });
+
+  it('far und Himmelskuppel enthalten die weiteste Sicht (Zielrand + Abstand 5.600 m + Diagonale + Kulissenring)', () => {
+    const far = cameraFar(map);
+    const diagonal = Math.hypot(map.width, map.depth);
+    const worst = 1.4 * map.depth + diagonal + 1200;
+    expect(far).toBeGreaterThan(worst);
+    expect(skyDomeRadius(far)).toBeLessThan(far);
+    expect(skyDomeRadius(far)).toBeGreaterThan(worst);
+  });
+
+  it('normalBias bleibt unter dem kleinsten Schatten-Texel (0,37 m)', () => {
+    expect(SHADOW_NORMAL_BIAS).toBeLessThan(0.37);
+  });
+});
+
+describe('Schattenkaskaden im Shader-Baustein', () => {
+  it('three enthält die Einsetzstelle; der Zusatz wird genau einmal eingesetzt und behält den Weg mit einer Karte', () => {
+    const original = THREE.ShaderChunk.lights_fragment_begin;
+    try {
+      expect(original.includes(CASCADE_ANCHOR) || original.includes('ski-sim: Schattenkaskaden')).toBe(true);
+      expect(installCascadeShadowChunk()).toBe(true);
+      expect(installCascadeShadowChunk()).toBe(true);
+      const patched = THREE.ShaderChunk.lights_fragment_begin;
+      expect(patched.split('ski-sim: Schattenkaskaden').length - 1).toBe(1);
+      expect(patched).toContain('NUM_DIR_LIGHT_SHADOWS > 1');
+      expect(patched).toContain('#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )');
+      expect(patched).toContain('directionalShadowMap[ 1 ]');
+    } finally {
+      THREE.ShaderChunk.lights_fragment_begin = original;
     }
   });
 });

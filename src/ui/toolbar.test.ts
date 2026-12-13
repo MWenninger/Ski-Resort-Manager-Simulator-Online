@@ -9,6 +9,7 @@ describe('Bau-Menü und untere Leiste (UI-3)', () => {
     expect(categoryOfTool('terraform')).toBe(2);
     expect(categoryOfTool('info')).toBe(3);
     expect(categoryOfTool('demolish')).toBe(3);
+    expect(categoryOfTool('drive')).toBe(4);
     expect(categoryOfTool('none')).toBeNull();
   });
 
@@ -16,6 +17,7 @@ describe('Bau-Menü und untere Leiste (UI-3)', () => {
     expect(keyForTool('lift')).toBe('L');
     expect(keyForTool('info')).toBe('I');
     expect(keyForTool('demolish')).toBeNull();
+    expect(keyForTool('drive')).toBeNull();
   });
 
   it('die untere Leiste zeigt immer Lift, Piste, Piste ändern und Info, mit Kürzeln L, P, B, I', () => {

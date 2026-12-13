@@ -130,6 +130,10 @@
 
 .hud-group-fill > .btn {
   flex: 1;
+  /* Vier Knöpfe (Bank, Bilanz, Pisten, Fahren) teilen sich die 300 px der Karte: schmaler Rand, nie über die Karte hinaus. */
+  min-width: 0;
+  padding-inline: var(--sp-1);
+  white-space: nowrap;
 }
 
 /* Unter der Karte: Warnungen, darunter Geld-Meldungen. Ein eigenes Element der Spalte, damit sich die Karte

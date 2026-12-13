@@ -53,5 +53,6 @@ export const TOOL_HINTS: Readonly<Record<ToolId, string | null>> = {
   hotel: `Hotel: nur in der markierten Dorfzone neben dem Parkplatz setzen (Y und X drehen); rund ${LODGING_PERCENT} % der Gäste übernachten und brauchen Betten.`,
   land: 'Land kaufen: einen Block links oder rechts der Karte anklicken; gestrichelt sind die käuflichen Blöcke, der Preis steht am Zeiger.',
   info: 'Info: Lift, Piste, Hütte, Garage, Hotel oder Parkplatz anklicken.',
+  drive: 'Fahren: eine Stelle im Gelände anklicken (nicht im Fels), dort startest du als Skifahrer; Escape führt zurück.',
   demolish: `Abreißen: Anlage anklicken (${REFUND_PERCENT} % der Baukosten kommen zurück).`,
 };

@@ -1,4 +1,4 @@
-// Zustandsmaschine der Bau-Werkzeuge (Lift, Piste, Gelände, Gebäude, Land, Abreißen): reine Logik ohne three und DOM.
+// Zustandsmaschine der Bau-Werkzeuge (Lift, Piste, Gelände, Gebäude, Land, Abreißen, Fahren): reine Logik ohne three und DOM.
 // Sie bekommt Geländepunkte (Klick, Mausposition) und erzeugt Kommandos. Sie schreibt nie selbst in den Spielzustand,
 // sondern nur über host.execute(command). Die Vorschau berechnet tool-preview.ts (Aufteilung von tool-machine.ts).
 import type { Command } from '../core/commands';
@@ -10,14 +10,16 @@ import { TERRAFORM_DEFAULT_RADIUS } from '../core/tool-defaults';
 import { DEFAULT_HUT_TYPE } from '../core/huts';
 import { PISTE_MIN_LENGTH, PISTE_WIDTH } from '../resort/rules';
 import { demolishConfirmRequest, demolishNeedsConfirm, landConfirmRequest } from './confirm';
-import { findDemolishTarget, PICK_RADIUS, type DemolishTarget } from './picking';
+import { findDemolishTarget, type DemolishTarget } from './picking';
 import {
   buildPreview,
   findPiste,
+  grabRadiusAt,
   isFreehand,
   liftCommand,
   MIN_PISTE_POINTS,
   nearestEditPoint,
+  pickRadiusAt,
   pisteCommand,
   STROKE_MAX_POINTS,
   STROKE_MIN_SPACING,
@@ -37,6 +39,8 @@ export type ToolOutcome =
   /** Info-Werkzeug: Anlage unter dem Klick (kind/id) oder null, wenn dort nichts steht */
   | { kind: 'selected'; target: DemolishTarget | null }
   | { kind: 'rejected'; reason: string }
+  /** Werkzeug „Fahren“: Startpunkt im Gelände gewählt (die Kamera startet den Fahrmodus). */
+  | { kind: 'drive'; x: number; z: number }
   /** Rückfrage nötig (nur mit `setConfirmations(true)`): nach „Ja“ führt `confirmed` das Kommando aus. */
   | { kind: 'confirm'; request: ConfirmRequest; command: Command; target?: DemolishTarget };
 
@@ -245,7 +249,7 @@ export class ToolController {
           this.grab = null;
           return { kind: 'progress' };
         }
-        const index = nearestEditPoint(this.editPoints, p);
+        const index = nearestEditPoint(this.editPoints, p, grabRadiusAt(this.host, p));
         if (index !== null) this.grab = index;
         else this.editPoints.push(p);
         return { kind: 'progress' };
@@ -257,10 +261,10 @@ export class ToolController {
       case 'hotel':
         return this.run({ type: 'buildHotel', position: p, rotation: this.rotation });
       case 'info':
-        return { kind: 'selected', target: findDemolishTarget(this.host.state, p, PICK_RADIUS, true) };
+        return { kind: 'selected', target: findDemolishTarget(this.host.state, p, pickRadiusAt(this.host, p), true) };
       case 'demolish': {
         // Der Parkplatz lässt sich nicht abreißen (nur ausbauen): hier nicht wählbar.
-        const target = findDemolishTarget(this.host.state, p, PICK_RADIUS);
+        const target = findDemolishTarget(this.host.state, p, pickRadiusAt(this.host, p));
         if (!target) return { kind: 'rejected', reason: 'Hier steht nichts zum Abreißen' };
         const command: Command = { type: 'demolish', targetId: target.id };
         if (this.confirmations) {
@@ -283,6 +287,12 @@ export class ToolController {
           if (quote.ok) return { kind: 'confirm', request: landConfirmRequest(blockId(block.cx, block.rz), quote.cost), command };
         }
         return this.run(command);
+      }
+      case 'drive': {
+        const { terrain } = this.host;
+        if (terrain && !terrain.contains(p.x, p.z)) return { kind: 'rejected', reason: 'Außerhalb der Karte' };
+        if (terrain && terrain.zoneAt(p.x, p.z) === 'highAlpine') return { kind: 'rejected', reason: 'Im Fels kann man nicht starten' };
+        return { kind: 'drive', x: p.x, z: p.z };
       }
       case 'none':
         return { kind: 'none' };

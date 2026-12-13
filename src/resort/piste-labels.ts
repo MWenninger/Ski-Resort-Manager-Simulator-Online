@@ -13,8 +13,9 @@ import './resort.css';
 
 export { labelVisible } from './label-layout';
 
-/** Label so hoch über dem Gelände der Pistenmitte (m). */
-const LABEL_HEIGHT = 18;
+/** Label so hoch über dem Gelände der Pistenmitte (m): nur ein paar Gästehöhen (1,8 m) über dem Band, keine Anlage darunter. */
+export const PISTE_LABEL_HEIGHT = 8;
+const LABEL_HEIGHT = PISTE_LABEL_HEIGHT;
 
 export class PisteOverloadLabels {
   private readonly root = document.createElement('div');

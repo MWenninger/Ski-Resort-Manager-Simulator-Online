@@ -5,7 +5,7 @@ import type { Command, CommandType, Quote } from '../core/commands';
 import type { CommandHandler, SimContext, SimModule } from '../core/game';
 import type { Id } from '../core/state';
 import { findTarget, type DemolishTarget } from './demolish';
-import { removeTarget } from './handlers';
+import { removeTarget, revertLiftLeveling } from './handlers';
 
 /** So lange (Spielsekunden) nach dem Bau lässt sich der Bau rückgängig machen. */
 export const UNDO_WINDOW_SECONDS = 3600;
@@ -79,6 +79,8 @@ export function createUndoHandler(memory: UndoMemory): CommandHandler<'undoLastB
       // Der Eintrag ist verbraucht: höchstens einmal erstatten.
       memory.clear();
       if (!removeTarget(ctx.state, target)) return undefined;
+      // Die Herrichtung des Geländes unter den Stationen gehört zum Liftbau und wird mit zurückgenommen.
+      if (target.kind === 'lift') revertLiftLeveling(ctx, entry.id);
       ctx.events.emit({
         type: 'buildUndone',
         targetId: entry.id,

@@ -19,7 +19,7 @@ describe('Hotel im Info-Fenster', () => {
     const rows = hotelInfoRows(hotel, 120, 250, 2 * HOTEL_MAX_BEDS);
     expect(rows.map((r) => r.label)).toEqual(['Belegung', 'Ausbaustufe', 'Übernachtung', 'Betrieb', 'Dorf gesamt']);
     expect(rows[0]?.value).toBe(`120 / ${HOTEL_MAX_BEDS} Betten`);
-    expect(rows[1]?.value).toMatch(new RegExp(`^${HOTEL_MAX_UPGRADES} von ${HOTEL_MAX_UPGRADES} \\(6 Stockwerke`));
+    expect(rows[1]?.value).toMatch(new RegExp(`^${HOTEL_MAX_UPGRADES} von ${HOTEL_MAX_UPGRADES} \\(5 Stockwerke`));
     expect(rows[2]?.value).toMatch(/80/);
     // 60 € + 300 Betten × 0,50 €
     expect(rows[3]?.value).toMatch(/210/);

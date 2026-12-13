@@ -6,10 +6,7 @@
 import * as THREE from 'three';
 import {
   GUESTS_PER_CAR,
-  PARKING_BLOCK_DEPTH,
   ROAD_WIDTH,
-  PARKING_BLOCK_WIDTH,
-  PARKING_SLOT_DEPTH,
   PARKING_SLOT_WIDTH,
   accessRoadPoints,
   parkedCars,
@@ -21,10 +18,12 @@ import { pointAlongPolyline, polylineLength, rightOf } from '../core/geometry';
 import type { ParkingLot, Vec2 } from '../core/state';
 import type { Terrain } from '../core/terrain';
 import { hashUnit } from '../core/hash';
+import { getSettings, onSettingsChange, qualityProfile } from '../app/settings';
 import { PartBuilder } from '../render/parts-render';
 import { vec as v } from '../render/building-kit';
 import { createSurfaceMaterial, createUnlitSurfaceMaterial, decalOffset } from '../render/surface-material';
 import { ribbonGeometry, terrainGridGeometry } from '../render/ribbon-geometry';
+import { carCells, carDetailFor, distanceToBox, parkingSlots, visibleInCell, type Box3Like, type CarCell, type CarDetail } from './parking-cars';
 
 /** Höhe über dem Gelände gegen Flackern (m). */
 const SURFACE_LIFT = 0.6;
@@ -41,10 +40,10 @@ const SLOT_LINE_WIDTH = 0.18;
 /** Länge der Stellplatzlinien (m, in z-Richtung der Autos). */
 const SLOT_LINE_LENGTH = 4.8;
 const CAR_COLORS = [0xc0392b, 0x2c6fbb, 0xe8e8e8, 0x222222, 0xd4a017, 0x2e8b57, 0x7a7a85];
-/** Vergrößerung der Autos gegenüber dem Entwurf (2 × 4,2 m): 2,5 × 5,3 m passt noch in einen Stellplatz von 5 × 6 m. */
-const CAR_SCALE = 1.25;
-/** Laternen und Bäume am Parkplatz sind größer als die Entwürfe (Figuren sind 2,5-fach vergrößert). */
-const LAMP_HEIGHT = 11;
+/** Vergrößerung der Autos gegenüber dem Entwurf (1,95 × 4,2 m): 1,0 = echte Größe (Stellplatz im Raster 5 × 6 m, Maße des Rasters in `core/parking.ts`). */
+const CAR_SCALE = 1;
+/** Laternenmast (Parkplatzmast 6 bis 10 m); die Bäume am Parkplatz sind größer als der Entwurf. */
+const LAMP_HEIGHT = 8;
 const TREE_SCALE = 1.6;
 /** Rasterweite der Asphaltflächen (m), damit sie dem Gelände folgen. */
 const SURFACE_CELL = 10;
@@ -58,29 +57,18 @@ export interface ParkingVisual {
   update(parking: ParkingLot, guestCount: number): void;
   /** Bewegt die Autos auf der Anfahrtsstraße (Anzeigeuhr); Anzahl nach dem Andrang. */
   animate(displayTime: number, arrivalsPerHour: number): void;
+  /**
+   * Kamerastandort (Welt) für die Detailstufe der Autos (W1L-c): je Parkblock volles Modell oder Quader. `resort/view.ts` ruft das
+   * in jedem Bild mit der Kameraposition auf; ohne Aufruf sind alle Autos fern (billig).
+   */
+  setViewpoint(x: number, y: number, z: number): void;
   /** Entfernt Fläche und Autos (Parkplatz abgerissen); billig, wenn schon leer. */
   clear(): void;
   dispose(): void;
 }
 
-/** Stellplätze (Mittelpunkte) der Parkfläche in der Reihenfolge der Belegung: Block für Block, Reihe für Reihe, `capacity` Stück. */
-function parkingSlots(parking: ParkingLot): { x: number; z: number }[] {
-  const slots: { x: number; z: number }[] = [];
-  const columns = Math.round(PARKING_BLOCK_WIDTH / PARKING_SLOT_WIDTH);
-  const rows = Math.round(PARKING_BLOCK_DEPTH / PARKING_SLOT_DEPTH);
-  for (const block of parkingBlocks(parking)) {
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < columns; c++) {
-        if (slots.length >= parking.capacity) return slots;
-        slots.push({ x: block.x0 + (c + 0.5) * PARKING_SLOT_WIDTH, z: block.z0 + (r + 0.5) * PARKING_SLOT_DEPTH });
-      }
-    }
-  }
-  return slots;
-}
-
 /** Auto, etwa 2 × 4,2 m: Fuß bei y = 0, Front bei +z. Weiß in den Vertexfarben = Karosseriefarbe der Instanz. */
-function buildCarGeometry(): THREE.BufferGeometry {
+export function buildCarGeometry(): THREE.BufferGeometry {
   const parts = new PartBuilder();
   // Karosserie: Unterbau, Motorhaube und Heck als eine gerundete Form, Kabine mit dunklen Scheiben und Dach.
   parts.rbox(v(0, 0.78, 0), v(1.95, 0.72, 4.2), 0.3, 0xffffff);
@@ -96,9 +84,20 @@ function buildCarGeometry(): THREE.BufferGeometry {
   // Räder.
   for (const sx of [-1, 1]) for (const z of [1.35, -1.35]) parts.box(v(sx * 0.98, 0.38, z), v(0.26, 0.7, 0.7), 0, 0x1b1c1f);
   const geometry = parts.build();
-  // Größer als der Entwurf, aber nur so viel, dass das Auto noch in den Stellplatz (5 × 6 m) passt.
+  // Echte Größe (Faktor 1,0); größer als 1 nur, solange das Auto noch in den Stellplatz (5 × 6 m) passt.
   geometry.scale(CAR_SCALE, CAR_SCALE, CAR_SCALE);
   return geometry;
+}
+
+/** Einfacher Quader (12 Dreiecke) für ferne Autos mit den Außenmaßen des vollen Modells (Rad bis Stoßfänger, Dach); weiß = Karosseriefarbe der Instanz. */
+export function buildCarBoxGeometry(full: THREE.BufferGeometry): THREE.BufferGeometry {
+  full.computeBoundingBox();
+  const bounds = full.boundingBox ?? new THREE.Box3();
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  const parts = new PartBuilder();
+  parts.box(v(center.x, center.y, center.z), v(size.x, size.y, size.z), 0, 0xffffff);
+  return parts.build();
 }
 
 /** Laternen und Bäume um die Parkfläche (statisch, folgt dem Gelände). */
@@ -158,13 +157,30 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
   const surfaceMaterial = createSurfaceMaterial({ color: SURFACE_COLOR, side: THREE.DoubleSide, ...decalOffset(2) });
   const markingMaterial = createUnlitSurfaceMaterial({ vertexColors: true, side: THREE.DoubleSide, ...decalOffset(4) });
   const carGeometry = buildCarGeometry();
+  const carBoxGeometry = buildCarBoxGeometry(carGeometry);
+  const carHeight = carGeometry.boundingBox?.max.y ?? 2;
   const carMaterial = createSurfaceMaterial({ color: 0xffffff, vertexColors: true });
   const decorMaterial = createSurfaceMaterial({ vertexColors: true });
   const accessMaterial = createRoadMaterial();
   let surface: THREE.Mesh | null = null;
   let marking: THREE.Mesh | null = null;
   let decor: THREE.Mesh | null = null;
-  let cars: THREE.InstancedMesh | null = null;
+  /** Autos je Parkblock (Zelle): zwei Instanz-Meshes, je Bild ist höchstens eines sichtbar (W1L-c). */
+  interface CarCellMeshes {
+    readonly cell: CarCell;
+    readonly box: Box3Like;
+    readonly near: THREE.InstancedMesh;
+    readonly far: THREE.InstancedMesh;
+    level: CarDetail;
+  }
+  let carCellMeshes: CarCellMeshes[] = [];
+  /** Letzter Kamerastandort aus `setViewpoint` (null: noch keiner, alle Autos fern). */
+  let viewpoint: THREE.Vector3 | null = null;
+  let nearRange = qualityProfile(getSettings().quality).carNearRange;
+  const offSettings = onSettingsChange((settings) => {
+    nearRange = qualityProfile(settings.quality).carNearRange;
+    applyCarDetail();
+  });
   let accessRoad: RoadVisual | null = null;
   let traffic: THREE.InstancedMesh | null = null;
   let trafficPath: Vec2[] = [];
@@ -173,6 +189,35 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
   /** Kennung des gezeichneten Stands: Plätze und Revision des Geländes (Terraforming baut neu). */
   let builtFor = '';
   let shownCars = -1;
+
+  /** Setzt je Zelle Anzahl und sichtbare Stufe (billig: höchstens 20 Zellen, keine Geometrie). */
+  const applyCarCells = (): void => {
+    for (const entry of carCellMeshes) {
+      const visible = visibleInCell(entry.cell, shownCars);
+      entry.near.count = visible;
+      entry.far.count = visible;
+      entry.near.visible = visible > 0 && entry.level === 'near';
+      entry.far.visible = visible > 0 && entry.level === 'far';
+    }
+  };
+
+  /** Wählt je Zelle die Stufe nach Abstand zum Kamerastandort (ohne Standort: überall fern). */
+  function applyCarDetail(): void {
+    if (viewpoint) {
+      for (const entry of carCellMeshes) entry.level = carDetailFor(distanceToBox(viewpoint, entry.box), nearRange, entry.level);
+    }
+    applyCarCells();
+  }
+
+  const removeCars = (): void => {
+    for (const entry of carCellMeshes) {
+      for (const mesh of [entry.near, entry.far]) {
+        mesh.removeFromParent();
+        mesh.dispose();
+      }
+    }
+    carCellMeshes = [];
+  };
 
   const removeMeshes = (): void => {
     for (const mesh of [surface, marking, decor]) {
@@ -193,10 +238,6 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
 
   const rebuild = (parking: ParkingLot): void => {
     removeMeshes();
-    if (cars) {
-      cars.removeFromParent();
-      cars.dispose();
-    }
     surface = new THREE.Mesh(surfaceGeometry(parking, terrain), surfaceMaterial);
     surface.name = 'parking-surface';
     group.add(surface);
@@ -214,44 +255,69 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
     group.add(accessRoad.mesh);
     traffic = new THREE.InstancedMesh(carGeometry, carMaterial, ACCESS_MAX_CARS);
     traffic.name = 'parking-traffic';
-    traffic.frustumCulled = false;
+    // Kulling mit fester Kugel um die ganze Straße (die Autos bleiben auf ihr, Spur und Höhe eingerechnet).
+    traffic.boundingSphere = pathSphere(trafficPath, terrain);
     traffic.count = 0;
     group.add(traffic);
     trafficColors = false;
 
-    const slots = parkingSlots(parking);
-    cars = new THREE.InstancedMesh(carGeometry, carMaterial, Math.max(1, slots.length));
-    cars.name = 'parking-cars';
-    const matrix = new THREE.Matrix4();
-    const color = new THREE.Color();
-    slots.forEach((slot, i) => {
-      matrix.makeTranslation(slot.x, terrain.heightAt(slot.x, slot.z) + SURFACE_LIFT, slot.z);
-      cars?.setMatrixAt(i, matrix);
-      cars?.setColorAt(i, color.setHex(CAR_COLORS[i % CAR_COLORS.length] ?? 0xffffff));
-    });
-    cars.instanceMatrix.needsUpdate = true;
-    if (cars.instanceColor) cars.instanceColor.needsUpdate = true;
-    cars.frustumCulled = false;
-    group.add(cars);
+    // Autos: je Parkblock zwei Instanz-Meshes (volles Modell und Quader) mit fester Begrenzungskugel, damit der Sichtkegel je Zelle aussortiert.
+    removeCars();
+    for (const cell of carCells(parking)) {
+      const near = new THREE.InstancedMesh(carGeometry, carMaterial, cell.count);
+      const far = new THREE.InstancedMesh(carBoxGeometry, carMaterial, cell.count);
+      near.name = 'parking-cars';
+      far.name = 'parking-cars-far';
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      cell.slots.forEach((slot, k) => {
+        const y = terrain.heightAt(slot.x, slot.z) + SURFACE_LIFT;
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+        matrix.makeTranslation(slot.x, y, slot.z);
+        const hex = CAR_COLORS[(cell.first + k) % CAR_COLORS.length] ?? 0xffffff;
+        for (const mesh of [near, far]) {
+          mesh.setMatrixAt(k, matrix);
+          mesh.setColorAt(k, color.setHex(hex));
+        }
+      });
+      const box: Box3Like = { x0: cell.rect.x0, x1: cell.rect.x1, y0, y1: y1 + carHeight, z0: cell.rect.z0, z1: cell.rect.z1 };
+      const sphere = boxSphere(box);
+      for (const mesh of [near, far]) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.boundingSphere = sphere.clone();
+        mesh.visible = false;
+        group.add(mesh);
+      }
+      carCellMeshes.push({ cell, box, near, far, level: 'far' });
+    }
+    // Nach dem Neuaufbau sofort die Stufe zum letzten Standort wählen (sonst bis zum nächsten `setViewpoint` alle fern).
+    if (viewpoint) applyCarDetail();
     builtFor = `${parking.capacity}:${terrain.revision}`;
     shownCars = -1;
   };
 
   const matrix = new THREE.Matrix4();
+  const color = new THREE.Color();
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
   const unit = new THREE.Vector3(1, 1, 1);
   const up = new THREE.Vector3(0, 1, 0);
-  const color = new THREE.Color();
 
-  return {
+  const api: ParkingVisual = {
     update(parking, guestCount) {
       if (builtFor !== `${parking.capacity}:${terrain.revision}`) rebuild(parking);
-      const count = Math.min(parkedCars(guestCount), cars?.instanceMatrix.count ?? 0);
-      if (cars && count !== shownCars) {
-        cars.count = count;
+      const count = Math.min(parkedCars(guestCount), parking.capacity);
+      if (count !== shownCars) {
         shownCars = count;
+        applyCarCells();
       }
+    },
+    setViewpoint(x, y, z) {
+      if (!viewpoint) viewpoint = new THREE.Vector3();
+      viewpoint.set(x, y, z);
+      applyCarDetail();
     },
     animate(displayTime, arrivalsPerHour) {
       if (!traffic || trafficLength <= 0) return;
@@ -288,18 +354,18 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
       }
     },
     clear() {
-      if (!surface && !cars) return;
+      if (!surface && carCellMeshes.length === 0) return;
       removeMeshes();
-      cars?.removeFromParent();
-      cars?.dispose();
-      cars = null;
+      removeCars();
       builtFor = '';
       shownCars = -1;
     },
     dispose() {
+      offSettings();
       removeMeshes();
-      cars?.dispose();
+      removeCars();
       carGeometry.dispose();
+      carBoxGeometry.dispose();
       carMaterial.dispose();
       decorMaterial.dispose();
       accessMaterial.dispose();
@@ -308,6 +374,27 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
       group.removeFromParent();
     },
   };
+  return api;
+}
+
+/** Kugel um einen Quader. */
+function boxSphere(box: Box3Like): THREE.Sphere {
+  const center = new THREE.Vector3((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, (box.z0 + box.z1) / 2);
+  return new THREE.Sphere(center, Math.hypot(box.x1 - box.x0, box.y1 - box.y0, box.z1 - box.z0) / 2 + 0.5);
+}
+
+/** Kugel um die Fahrlinie der Anfahrtsstraße samt Spur, Autolänge und Geländehöhe (feste Reserve), für das Culling des Verkehrs. */
+function pathSphere(points: readonly Vec2[], terrain: Terrain): THREE.Sphere {
+  const box = new THREE.Box3();
+  for (const p of points) {
+    const y = terrain.heightAt(p.x, p.z);
+    box.expandByPoint(new THREE.Vector3(p.x, y, p.z));
+  }
+  const sphere = new THREE.Sphere();
+  box.getBoundingSphere(sphere);
+  // Reserve: Spurabstand, Autolänge, Höhenversatz zwischen Stützpunkten (die Autos folgen dem Gelände zwischen ihnen).
+  sphere.radius += ACCESS_LANE + 6 + ROAD_LIFT + 2 + 4;
+  return sphere;
 }
 
 /** Asphaltflächen der Blöcke als Raster (folgt dem Gelände). */

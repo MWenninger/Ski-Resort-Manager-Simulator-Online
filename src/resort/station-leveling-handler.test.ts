@@ -4,8 +4,8 @@ import { createSharedTestGame } from '../testing/test-resort';
 import { recordEvents, roundTripState } from '../testing/helpers';
 import { levelObstacles, planStationLeveling, stationConflict } from './station-leveling';
 
-// Ebnen steiler Stationshänge im Bau-Handler auf dem Testberg: Schicht im Zustand, kostenfrei,
-// Speichern/Laden bitgleich, Rückgängig lässt die Ebnung stehen.
+// Herrichtung des Geländes unter den Stationen im Bau-Handler auf dem Testberg: Schicht im Zustand, kostenfrei,
+// Speichern/Laden bitgleich, Rückgängig nimmt die Herrichtung mit zurück.
 
 /** Bergauf-Richtung an p (Gefälle über ±25 m), Einheitsvektor. */
 function uphill(heightAt: (x: number, z: number) => number, p: Vec2): Vec2 {
@@ -16,11 +16,11 @@ function uphill(heightAt: (x: number, z: number) => number, p: Vec2): Vec2 {
   return { x: gx / len, z: gz / len };
 }
 
-describe('Ebnen steiler Stationshänge: Bau-Handler', () => {
-  it('8er auf steilem Hang: Talstation geebnet, ohne Aufpreis, Speichern/Laden bitgleich, Rückgängig lässt die Ebnung stehen', () => {
+describe('Herrichtung der Stationen: Bau-Handler', () => {
+  it('8er auf steilem Hang: Talstation hergerichtet (Einschnitt und Aufschüttung), ohne Aufpreis, Speichern/Laden bitgleich, Rückgängig nimmt sie zurück', () => {
     const { game, terrain } = createSharedTestGame();
     const { state } = game;
-    // Erster steiler Ort (Gefälle 52–60 %) auf eigenem Land, an dem die Talstation eines 300-m-8ers geebnet würde.
+    // Erster steiler Ort (Gefälle 52–60 %) auf eigenem Land, an dem die Talstation eines 300-m-8ers hergerichtet würde.
     let found: { bottom: Vec2; top: Vec2 } | null = null;
     const obstacles = levelObstacles(state);
     for (let z = -1500; z <= 1500 && !found; z += 40) {
@@ -49,29 +49,41 @@ describe('Ebnen steiler Stationshänge: Bau-Handler', () => {
     expect(events.some((e) => e.type === 'terrainShaped')).toBe(false);
     expect(state.economy.balance).toBe(balance - quote.cost);
     expect(terrain.revision).toBe(1);
-    // Nur Abtrag; die Stationsmitte sinkt höchstens wenig (sie liegt hier auf einem Rasterpunkt).
-    expect(Object.values(state.terrain.deltas).every((v) => v < 0)).toBe(true);
-    expect(terrain.baseHeightAt(found.bottom.x, found.bottom.z) - terrain.heightAt(found.bottom.x, found.bottom.z)).toBeLessThanOrEqual(0.05);
-    // Danach ragt das Gelände nicht mehr an Deck oder Fahrzeuge (vorher schon nah dran oder durch).
+    // Einschnitt und Aufschüttung; die Halle liegt danach eben.
+    const values = Object.values(state.terrain.deltas);
+    expect(values.some((v) => v < 0)).toBe(true);
+    expect(values.some((v) => v > 0)).toBe(true);
     const built = state.lifts[0];
     if (!built) throw new Error('Lift fehlt');
-    expect(stationConflict(terrain.withDeltas({}, 0), built, 'bottom')).toBeGreaterThan(-0.25);
-    expect(stationConflict(terrain, built, 'bottom')).toBeLessThanOrEqual(0);
+    expect(stationConflict(terrain, built, 'bottom')).toBeLessThan(0);
     // Speichern und Laden: Zustand samt Schicht bitgleich.
     expect(JSON.stringify(roundTripState(state))).toBe(JSON.stringify(state));
-    // Rückgängig: der Lift ist weg, die Ebnung bleibt, kein Fehler.
-    const deltas = JSON.stringify(state.terrain);
+    // Rückgängig: der Lift ist weg, die Schicht wieder wie vor dem Bau, das Gelände folgt.
     const undo = game.execute({ type: 'undoLastBuild' });
     expect(undo.ok).toBe(true);
     expect(state.lifts).toHaveLength(0);
-    expect(JSON.stringify(state.terrain)).toBe(deltas);
+    expect(state.terrain.deltas).toEqual({});
+    expect(state.terrain.revision).toBe(2);
+    expect(terrain.heightAt(found.bottom.x, found.bottom.z)).toBe(terrain.baseHeightAt(found.bottom.x, found.bottom.z));
   }, 60_000);
 
-  it('Lift auf normalem Hang: keine Änderung am Gelände', () => {
-    const { game } = createSharedTestGame();
-    const result = game.execute({ type: 'buildLift', liftType: 'chair8', bottom: { x: 0, z: 1050 }, top: { x: 0, z: 150 } });
+  it('Lift auf fast ebenem Stationsgelände: nur kleine Angleichung', () => {
+    const { game, terrain } = createSharedTestGame();
+    // Erster baubarer 4er (300 m bergauf), dessen Stationen auf höchstens 4 % Gefälle stehen.
+    let found: { bottom: Vec2; top: Vec2 } | null = null;
+    for (let z = 1500; z >= -1500 && !found; z -= 40) {
+      for (let x = -1800; x <= 1800 && !found; x += 40) {
+        if (terrain.slopeAt(x, z) > 0.04) continue;
+        const up = uphill(terrain.heightAt, { x, z });
+        const bottom = { x, z };
+        const top = { x: Math.round(x + up.x * 300), z: Math.round(z + up.z * 300) };
+        if (terrain.slopeAt(top.x, top.z) > 0.04) continue;
+        if (game.quote({ type: 'buildLift', liftType: 'chair4', bottom, top }).ok) found = { bottom, top };
+      }
+    }
+    if (!found) throw new Error('kein flacher Ort auf dem Testberg');
+    const result = game.execute({ type: 'buildLift', liftType: 'chair4', ...found });
     expect(result.ok).toBe(true);
-    expect(game.state.terrain.revision).toBe(0);
-    expect(Object.keys(game.state.terrain.deltas)).toHaveLength(0);
+    for (const v of Object.values(game.state.terrain.deltas)) expect(Math.abs(v)).toBeLessThan(2.5);
   });
 });

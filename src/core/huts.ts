@@ -4,7 +4,8 @@
 // Die Bau-Regeln stehen in src/resort/huts.ts, die Ortsregel des Typs (Baumgrenze) prüft `hutTypeRule` aus diesem Modul.
 // Reine Funktionen und Konstanten, kein Three.js, kein DOM.
 import { CLOSE_SECONDS, OPEN_SECONDS } from './day';
-import type { Hut, HutType } from './state';
+import { HUT_DOOR_OFFSET, LODGE_DEPTH, SUMMIT_DEPTH } from './building-dims';
+import type { Hut, HutType, Vec2 } from './state';
 
 /** Gäste kehren ein, wenn die Hütte höchstens so weit (m) von ihrer Abfahrt entfernt ist. */
 export const HUT_REACH = 60;
@@ -49,7 +50,7 @@ export const HUT_TYPE_SPECS: Readonly<Record<HutType, HutTypeSpec>> = {
     stay: [15 * MINUTE, 30 * MINUTE],
     placement: 'anywhere',
     placementReason: null,
-    clearingRadius: [18, 22, 26],
+    clearingRadius: [13, 15, 17],
   },
   summit: {
     name: 'Gipfelrestaurant',
@@ -61,7 +62,7 @@ export const HUT_TYPE_SPECS: Readonly<Record<HutType, HutTypeSpec>> = {
     stay: [30 * MINUTE, 45 * MINUTE],
     placement: 'aboveTreeLine',
     placementReason: 'Gipfelrestaurant nur über der Baumgrenze',
-    clearingRadius: [19],
+    clearingRadius: [13],
   },
 };
 
@@ -174,4 +175,14 @@ export function hutTypeRule(type: HutType, site: { height: number; treeLine: num
   const spec = HUT_TYPE_SPECS[type];
   if (spec.placement === 'aboveTreeLine' && site.height < site.treeLine) return spec.placementReason;
   return null;
+}
+
+/**
+ * Eingang der Hütte: Punkt unmittelbar vor der Haustür auf der Veranda bzw. Terrasse (Front +z, gedreht wie die Hütte; kein
+ * Zustandsfeld, aus Lage, Drehung und Typ abgeleitet). Hier gehen Gäste bei der Einkehr hinein und kommen wieder heraus.
+ */
+export function hutDoor(hut: Pick<Hut, 'position' | 'rotation' | 'type'>): Vec2 {
+  const rotation = hut.rotation ?? 0;
+  const front = (hut.type === 'summit' ? SUMMIT_DEPTH : LODGE_DEPTH) / 2 + HUT_DOOR_OFFSET;
+  return { x: hut.position.x + Math.sin(rotation) * front, z: hut.position.z + Math.cos(rotation) * front };
 }

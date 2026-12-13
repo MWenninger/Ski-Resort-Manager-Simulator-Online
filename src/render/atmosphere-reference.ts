@@ -3,6 +3,8 @@
 // ausschließlich von Tests importiert; kein Spielcode ruft sie auf. Sie ist KEIN Beweis, dass der Shader dasselbe rechnet: Wer eine
 // GLSL-Formel ändert, muss diese Datei von Hand nachziehen. Eine echte Verbindung zum GLSL-Text stellen nur die Tests her, die
 // einzelne GLSL-Funktionen auswerten (`atmosphere-model.test.ts`, Abschnitt „GLSL gegen Referenz“).
+// `skyColor` spiegelt nur den Grundhimmel (Verlauf und Dunst); die Zusätze aus W6b (Wolken, Sonne, Glanz, Fernberge) stehen in
+// `sky-model.ts` und sind hier bewusst nicht gespiegelt (Prüfung dort in `sky-model.test.ts`).
 //
 // Farben sind `[r, g, b]` im Ausgaberaum (sRGB, wie `gl_FragColor` an der Stelle von `fog_fragment`).
 import { smoothstep } from '../core/math';

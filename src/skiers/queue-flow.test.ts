@@ -55,26 +55,27 @@ describe('displayedQueueCount', () => {
 
   it('darüber 1 Figur je 3 Wartende: 60 Wartende beim 6er sind rund 24 Figuren', () => {
     expect(QUEUE_RATIO).toBe(3);
-    expect(displayedQueueCount(60, slots, seats)).toEqual({ zone: 24, overflow: 0 });
+    // Mit genug Plätzen (40; die Reihe der Zone hat inzwischen nur rund 22).
+    expect(displayedQueueCount(60, 40, seats)).toEqual({ zone: 24, overflow: 0 });
     expect(displayedQueueCount(seats + 1, slots, seats).zone).toBe(seats + 1);
     expect(displayedQueueCount(seats + 3, slots, seats).zone).toBe(seats + 1);
     expect(displayedQueueCount(seats + 4, slots, seats).zone).toBe(seats + 2);
   });
 
-  it('3.000 Wartende: die Zone ist voll, dazu höchstens 10 Figuren Überlauf', () => {
+  it('3.000 Wartende: die Zone ist voll, dazu höchstens `QUEUE_OVERFLOW_MAX` Figuren Überlauf', () => {
     for (const t of TYPES) {
       const shown = displayedQueueCount(3000, slotsOf(t), SEATS_PER_CARRIER[t]);
       expect(shown.zone).toBe(slotsOf(t));
       expect(shown.overflow).toBe(QUEUE_OVERFLOW_MAX);
-      expect(shown.zone + shown.overflow).toBeLessThan(120);
+      expect(shown.zone + shown.overflow).toBe(slotsOf(t) + QUEUE_OVERFLOW_MAX);
     }
-    expect(QUEUE_OVERFLOW_MAX).toBe(10);
   });
 
-  it('Überlauf erst, wenn die Plätze der Zone nicht reichen, und nie über der Obergrenze', () => {
+  it('kein Überlauf mehr (inzwischen: nur die ersten Wartenden werden gezeigt), die Zone nie über ihre Plätze', () => {
+    expect(QUEUE_OVERFLOW_MAX).toBe(0);
     const full = displayedQueueCount(seats + 3 * (slots - seats), slots, seats);
     expect(full).toEqual({ zone: slots, overflow: 0 });
-    expect(displayedQueueCount(seats + 3 * (slots - seats + 1), slots, seats)).toEqual({ zone: slots, overflow: 1 });
+    expect(displayedQueueCount(seats + 3 * (slots - seats + 1), slots, seats)).toEqual({ zone: slots, overflow: 0 });
     for (let n = 0; n < 1200; n += 7) {
       const shown = displayedQueueCount(n, slots, seats);
       expect(shown.zone).toBeLessThanOrEqual(slots);
@@ -264,8 +265,8 @@ describe('Gehende laufen zum Zoneneingang', () => {
     const expected = toWorld(stationFrame(lift, 'bottom'), entry.side, entry.along);
     const target = walkTargetFor(entries, { x: lift.bottom.x, z: lift.bottom.z });
     expect(target).toEqual(expected);
-    // Der Eingang liegt hinter der Station (vom Berg weg: Berg bei kleinerem z, also z > bottom.z).
-    expect(target.z).toBeGreaterThan(lift.bottom.z + STATION_SPECS.chair6.length / 2);
+    // Der Eingang liegt am äußeren Ende der Reihe rechts neben der Station (Fahrtrichtung −z: rechts = +x).
+    expect(target.x).toBeGreaterThan(lift.bottom.x + STATION_SPECS.chair6.width / 2 + 12);
     const elsewhere = { x: 5, z: 5 };
     expect(walkTargetFor(entries, elsewhere)).toBe(elsewhere);
   });

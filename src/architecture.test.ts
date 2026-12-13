@@ -4,7 +4,7 @@
 // Schichten (die Schicht ergibt sich aus dem Pfad, nie aus dem Inhalt; R4 prüft danach den Inhalt gegen die Schicht):
 //   core     core/** (ohne core/testing)       darf: core
 //   rein     reine Dateien der Fachmodule       darf: core, reine Dateien des eigenen Moduls
-//   vertrag  app/{view,format,settings,display-clock}.ts   darf: core, vertrag
+//   vertrag  app/{view,format,settings,display-clock,bench-plan}.ts   darf: core, vertrag
 //   render   render/** (gemeinsame Zeichenbausteine)   darf: core, render, vertrag
 //   draw     camera/**, ui/**, *-render, view.ts, Labels   darf: core, reine Dateien jedes Moduls, render, vertrag, eigenes Modul
 //   shell    übrige app/**, main.ts                darf: alles
@@ -30,7 +30,7 @@ interface FileInfo {
 }
 
 /** Dateien des Vertrags der Darstellung (Pfade ab src/): liegen in app, dürfen aber von allen gelesen werden. */
-const CONTRACT = new Set(['app/view.ts', 'app/format.ts', 'app/settings.ts', 'app/display-clock.ts']);
+const CONTRACT = new Set(['app/view.ts', 'app/format.ts', 'app/settings.ts', 'app/display-clock.ts', 'app/bench-plan.ts']);
 
 /** Zeichnende Dateien in den Fachmodulen, die das Namensmuster nicht erfasst (Pfade ab src/). */
 const DRAWING_FILES = new Set([

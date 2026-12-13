@@ -1,15 +1,17 @@
-// Ebnen steiler Stationshänge beim Liftbau (Nachbesserung der Stationen): Auf steilen Hängen ragt das Gelände an der
-// bergseitigen Hallenstirn durchs Deck, und Stockspitzen bzw. Kabinen tauchen dort ins Gelände. Lifte bleiben überall baubar (`LIFT_MAX_STATION_SLOPE` unverändert); stattdessen legt der Bau das Gelände unter jeder
-// betroffenen Station auf eine Ebene durch die Stationsmitte, deren Neigung gerade so flach ist, dass Deck und Fahrzeuge frei
-// bleiben, und lässt sie mit einer weichen Böschung ins Gelände auslaufen. Reine Rechnung ohne Three.js und DOM; angewandt wird
-// das Ergebnis im Handler `buildLift` (handlers.ts) über die Änderungsschicht (`commitTerrainDeltas`), kostenfrei.
+// Herrichtung des Geländes unter Seilbahnstationen (Vorgänger: Ebnen steiler Stationshänge,
+// Rest 3 aus Phase Q): Jede Station eines Sessellifts bzw. einer Gondel steht auf einer waagerechten, ebenen Fläche unter Halle,
+// Anstell-Zone (Tal-, Mittelstation) bzw. Ausstiegsrampe (Berg- und Mittelstation), so dass das Deck nur `STATION_DECK_RISE` über
+// dem Schnee liegt und Ein- bzw. Ausgang auf Geländehöhe. Im Flachen genügt eine kleine Angleichung; am Hang entsteht bergseitig
+// ein Einschnitt und talseitig eine kleine Aufschüttung (höchstens `STATION_MAX_FILL`), beide mit weicher Kosinus-Böschung ins
+// Gelände. Reine Rechnung ohne Three.js und DOM; angewandt wird das Ergebnis im Handler `buildLift` (handlers.ts) über die
+// Änderungsschicht (`commitTerrainDeltas`), kostenfrei; Rückgängig (undo.ts) nimmt sie wieder zurück.
 import { LIFT_LINE_SPECS, liftStations } from '../core/geometry';
 import { ownsPoint } from '../core/land';
 import { accessRoadPoints, parkingBlocks, ROAD_WIDTH } from '../core/parking';
 import { closestPointOnPolyline } from '../core/polyline';
 import type { GameState, Lift, LiftType, Vec2 } from '../core/state';
 import { CABLE_OFFSET, STATION_SPECS } from '../core/station-specs';
-import { exitRampLayout, queueZoneBounds, stationFrame, type StationFrame, type StationKind } from '../core/station-layout';
+import { exitRampLayout, queueAccessBounds, stationFrame, type StationFrame, type StationKind } from '../core/station-layout';
 import type { Terrain } from '../core/terrain';
 import {
   TERRAIN_GRID_NX,
@@ -23,54 +25,52 @@ import {
   roundDelta,
   type TerrainBounds,
 } from '../core/terrain-edits';
-import { evaluateLift } from './rules';
+import { STATION_MAX_CUT, STATION_MAX_FILL, evaluateLift } from './rules';
 import { findDestroyed } from './terraform';
 
 /** Welche Station eines Lifts. */
 export type LevelStation = StationKind | 'top';
 
 /**
- * Auslöser (m): Eine Station wird geebnet, wenn das Gelände irgendwo unter der Halle näher als so viel an das Deck heranreicht
- * bzw. unter dem Seil in der Halle näher an die Unterkante der Fahrzeuge. Auf gleichmäßigen Rampen entspricht das den Schwellen
- * 4er 59 %, 6er 54 %, 8er 47 %, Gondel 60 % (`levelTriggerSlope`); flachere Hänge bleiben unberührt. Nicht größer: mit 0,5 m
- * würde schon die Bergstation des 8ers im Test-Resort des Fingerabdrucks (Hang 36 %, Kuppe an der Hallenstirn, 0,39 m Luft) geebnet.
+ * Um so viel (m) reicht die volle Ebene über die Halle hinaus: das sichtbare Gelände-Mesh tastet die Höhe nur alle 20 m ab
+ * (src/terrain/mesh-grid.ts, `MESH_STEP`); die Eckpunkte jeder Mesh-Zelle, die die Halle berührt, liegen so auf der Ebene.
  */
-export const LEVEL_TRIGGER_MARGIN = 0.25;
-/** Ziel (m): Nach dem Ebnen liegt das Gelände unter der Halle mindestens so weit unter Deck bzw. Fahrzeugen (größer als der Auslöser). */
-export const LEVEL_TARGET_MARGIN = 0.75;
+export const LEVEL_FLAT_MARGIN = 20;
 /**
- * Stufen der Luft, die `planLiftLeveling` nacheinander versucht, wenn die Böschung sonst zu steil würde: erst das Ziel, dann
- * gerade frei (0 m: Deck und Fahrzeuge berühren das Gelände nicht mehr).
+ * Rand der vollen Ebene an der Halle der Bergstation (m): kleiner als `LEVEL_FLAT_MARGIN`, damit oben nicht so viel Fläche
+ * geebnet wird. Nicht kleiner: Bei 10 m wiche das grobe 20-m-Mesh unter den Hallenecken bis 2,2 m von der
+ * Ebene ab, bei 14 m höchstens 0,6 m (am 60-%-Hang; meist unter 0,1 m).
  */
-export const LEVEL_TARGET_MARGINS: readonly number[] = [LEVEL_TARGET_MARGIN, 0.25, 0];
+export const LEVEL_TOP_FLAT_MARGIN = 14;
 /**
- * Um so viel (m) reicht die volle Ebene über Halle, Anstell-Zone bzw. Ausstiegsrampe hinaus: das sichtbare Gelände-Mesh tastet
- * die Höhe nur alle 20 m ab (src/terrain/mesh-grid.ts, `MESH_STEP`); ein Mesh-Punkt neben der Hallenstirn liegt so auf der Ebene
- * oder am flachen Anfang der Böschung. Mehr Rand verbreitert den Einschnitt auf steilen Hängen stark (Abtrag wächst mit dem Weg).
+ * Um so viel (m) reicht die volle Ebene über Anstell-Zone und Ausstiegsrampe hinaus: ein Rasterschritt der Änderungsschicht, so
+ * dass die (bilinear gelesene) Höhe auf der ganzen Zone eben ist. Kleiner als an der Halle, damit die Aufschüttung klein bleibt.
  */
-export const LEVEL_FLAT_MARGIN = 10;
+export const LEVEL_ZONE_MARGIN = TERRAIN_GRID_STEP;
 /**
  * Breite der Böschung (m), auf der die Ebene kosinusförmig ins Gelände ausläuft: mindestens zwei Mesh-Zellen. Wird das Gelände
  * dort zu steil (Bebaubarkeit, Trassenregel des Lifts), versucht `planLiftLeveling` breitere Böschungen in Schritten von
  * `LEVEL_BERM_STEP` bis `LEVEL_MAX_BERM`.
  */
 export const LEVEL_MIN_BERM = 40;
-export const LEVEL_MAX_BERM = 120;
+export const LEVEL_MAX_BERM = 160;
 export const LEVEL_BERM_STEP = 20;
-/** So viel Neigung (Anteil) fügt die Böschung dem Gelände höchstens hinzu; daraus folgt ihre Breite bei tiefem Abtrag. */
+/** So viel Neigung (Anteil) fügt die Böschung dem Gelände höchstens hinzu; daraus folgt ihre Breite bei tiefem Schnitt bzw. Auftrag. */
 export const LEVEL_BERM_EXTRA_SLOPE = 0.25;
-/** Mindestabstand (m) des Ebnungsbereichs (inklusive Böschung) zu bestehenden Anlagen; sonst wird diese Station nicht geebnet. */
+/** Mindestabstand (m) des Herrichtungsbereichs (inklusive Böschung) zu bestehenden Anlagen; sonst wird diese Station nicht hergerichtet. */
 export const LEVEL_OBSTACLE_MARGIN = 8;
+/** Ab dieser größten Höhenänderung (m) nennt die Bau-Vorschau die Herrichtung (kleinere Angleichungen im Flachen verschweigt sie). */
+export const LEVEL_NOTE_MIN_CHANGE = 0.5;
 /** Kleinere Änderungen (m) als diese fallen weg (die Schicht rundet ohnehin auf 0,1 m). */
 const LEVEL_MIN_CHANGE = 0.05;
 /** Abstand der Prüfpunkte unter der Halle (m). */
-const SAMPLE_STEP = 2.5;
+const SAMPLE_STEP = 1;
 
 /**
- * Wie weit das Fahrzeug unter den Sitzpunkt (Sessel: Stockspitzen der sitzenden Figur, src/skiers/figure.ts) bzw. unter den
- * Kabinenboden (Gondel) reicht (m).
+ * Wie weit das Fahrzeug unter den Sitzpunkt (Sessel: Skispitzen der sitzenden Figur, rund 0,37 m, src/skiers/figure.ts) bzw.
+ * unter den Kabinenboden (Gondel) reicht (m); der Messlauf station-rests liest diesen Wert.
  */
-export const VEHICLE_DROP: Readonly<Record<LiftType, number>> = { drag: 0, chair4: 0.9, chair6: 0.9, chair8: 0.9, gondola: 0.4 };
+export const VEHICLE_DROP: Readonly<Record<LiftType, number>> = { drag: 0, chair4: 0.4, chair6: 0.4, chair8: 0.4, gondola: 0.3 };
 
 /** Prüfpunkt der Station (Stationskoordinaten) mit der Höhe über der Stationsmitte, die das Gelände dort höchstens erreichen darf. */
 interface StationSample {
@@ -81,9 +81,16 @@ interface StationSample {
 
 const sampleCache = new Map<LiftType, readonly StationSample[]>();
 
+function steps(half: number): number[] {
+  const n = Math.max(1, Math.ceil((2 * half) / SAMPLE_STEP));
+  const out: number[] = [];
+  for (let i = 0; i <= n; i++) out.push(-half + (2 * half * i) / n);
+  return out;
+}
+
 /**
  * Prüfpunkte einer Station: der Hallengrundriss gegen das Deck, dazu die beiden Seilstränge in der Halle gegen die Unterkante
- * der Fahrzeuge (das Seil läuft in der Halle waagerecht auf Stationsseilhöhe, `liftRidePath`).
+ * der Fahrzeuge (das Seil läuft in der Halle waagerecht auf Stationsseilhöhe `stationHeight`, `liftRidePath`).
  */
 function stationSamples(type: LiftType): readonly StationSample[] {
   const cached = sampleCache.get(type);
@@ -93,20 +100,14 @@ function stationSamples(type: LiftType): readonly StationSample[] {
   const halfW = spec.width / 2;
   const halfL = spec.length / 2;
   const samples: StationSample[] = [];
-  const steps = (half: number): number[] => {
-    const n = Math.max(1, Math.ceil((2 * half) / SAMPLE_STEP));
-    const out: number[] = [];
-    for (let i = 0; i <= n; i++) out.push(-half + (2 * half * i) / n);
-    return out;
-  };
   for (const side of steps(halfW)) for (const along of steps(halfL)) samples.push({ side, along, limit: spec.deck });
-  const vehicle = line.lineHeight - line.riderOffset - VEHICLE_DROP[type];
+  const vehicle = line.stationHeight - line.riderOffset - VEHICLE_DROP[type];
   for (const side of [-CABLE_OFFSET[type], CABLE_OFFSET[type]]) for (const along of steps(halfL)) samples.push({ side, along, limit: vehicle });
   sampleCache.set(type, samples);
   return samples;
 }
 
-/** Hat der Lifttyp eine Halle mit Deck (Seilbahnen)? Der Schlepplift folgt dem Gelände und wird nie geebnet. */
+/** Hat der Lifttyp eine Halle mit Deck (Seilbahnen)? Der Schlepplift folgt dem Gelände und wird nie hergerichtet. */
 export function levelsStations(type: LiftType): boolean {
   return !LIFT_LINE_SPECS[type].followsTerrain && STATION_SPECS[type].deck > 0;
 }
@@ -117,7 +118,7 @@ function worldAt(frame: StationFrame, side: number, along: number): Vec2 {
 
 /**
  * Schlechtester Abstand des Geländes zu Deck bzw. Fahrzeugen (m): größter Wert von Geländehöhe − Stationsmitte − Grenze über
- * alle Prüfpunkte. Positiv = das Gelände ragt durch; ab −`LEVEL_TRIGGER_MARGIN` wird geebnet.
+ * alle Prüfpunkte. Positiv = das Gelände ragt durch. Nach der Herrichtung liegt die Halle eben: −min(Deck, Fahrzeug-Unterkante).
  */
 export function stationConflict(terrain: Pick<Terrain, 'heightAt'>, lift: Pick<Lift, 'type' | 'bottom' | 'top' | 'middle'>, which: LevelStation): number {
   const frame = stationFrame(lift, which);
@@ -130,34 +131,31 @@ export function stationConflict(terrain: Pick<Terrain, 'heightAt'>, lift: Pick<L
   return worst;
 }
 
-/**
- * Schwelle auf einer gleichmäßigen Rampe in Fahrtrichtung (Anteil): ab diesem Gefälle löst die Ebnung aus. Folgt aus Deck,
- * Fahrzeug-Unterkante und halber Hallenlänge (Messung: Durchstoß 8er ab rund 50 %, 6er 56 %, 4er 63 %, Gondel 62 %).
- */
-export function levelTriggerSlope(type: LiftType): number {
-  if (!levelsStations(type)) return Infinity;
-  let limit = Infinity;
-  for (const s of stationSamples(type)) if (s.along > 0) limit = Math.min(limit, (s.limit - LEVEL_TRIGGER_MARGIN) / s.along);
-  return limit;
-}
-
-/** Rechteck in Stationskoordinaten. */
+/** Rechteck in Stationskoordinaten mit der Breite der vollen Ebene um es herum. */
 interface FrameRect {
   readonly side0: number;
   readonly side1: number;
   readonly along0: number;
   readonly along1: number;
+  readonly margin: number;
 }
 
-/** Grundfläche der Station: Halle, dazu die Anstell-Zone (Tal, Mitte) bzw. Podest und Rampe des Ausstiegs (Berg). */
+/**
+ * Grundfläche der Station: Halle (Rand `LEVEL_FLAT_MARGIN`, an der Bergstation `LEVEL_TOP_FLAT_MARGIN`), dazu Podest und Rampe des Zugangs (Tal, Mitte) bzw. des Ausstiegs
+ * (Berg, Mitte; Rand `LEVEL_ZONE_MARGIN`). Maße aus `core/queue-zone.ts` und `core/exit-ramp.ts`.
+ */
 function footprint(type: LiftType, which: LevelStation): FrameRect[] {
   const spec = STATION_SPECS[type];
-  const rects: FrameRect[] = [{ side0: -spec.width / 2, side1: spec.width / 2, along0: -spec.length / 2, along1: spec.length / 2 }];
-  if (which === 'top') {
+  const hallMargin = which === 'top' ? LEVEL_TOP_FLAT_MARGIN : LEVEL_FLAT_MARGIN;
+  const rects: FrameRect[] = [{ side0: -spec.width / 2, side1: spec.width / 2, along0: -spec.length / 2, along1: spec.length / 2, margin: hallMargin }];
+  if (which !== 'bottom') {
     const ramp = exitRampLayout(type);
-    if (ramp.hasRamp) rects.push({ side0: ramp.side0, side1: ramp.side1, along0: ramp.opening[0], along1: ramp.rampEndAlong });
-  } else {
-    rects.push(queueZoneBounds(type, which));
+    if (ramp.hasRamp) rects.push({ side0: ramp.side0, side1: ramp.side1, along0: ramp.opening[0], along1: ramp.opening[1], margin: LEVEL_ZONE_MARGIN });
+  }
+  if (which !== 'top') {
+    // Nur Podest und Rampe (inzwischen): die Reihe der Wartenden steht auf dem Gelände, ohne Gassen keine ebene Zone mehr.
+    const access = queueAccessBounds(type, which);
+    if (access) rects.push({ ...access, margin: LEVEL_ZONE_MARGIN });
   }
   return rects;
 }
@@ -166,6 +164,20 @@ function rectDistance(r: FrameRect, side: number, along: number): number {
   const ds = Math.max(r.side0 - side, 0, side - r.side1);
   const da = Math.max(r.along0 - along, 0, along - r.along1);
   return Math.hypot(ds, da);
+}
+
+/** Abstand jenseits der vollen Ebene (m, ≤ 0 = auf der Ebene) und das nächste Rechteck. */
+function beyondFlat(rects: readonly FrameRect[], side: number, along: number): { e: number; rect: FrameRect | null } {
+  let e = Infinity;
+  let rect: FrameRect | null = null;
+  for (const r of rects) {
+    const d = rectDistance(r, side, along) - r.margin;
+    if (d < e) {
+      e = d;
+      rect = r;
+    }
+  }
+  return { e, rect };
 }
 
 /** Gewicht im Abstand `d` von einer Fläche: 1 bis `flat`, dann kosinusförmig über `berm` auf 0. */
@@ -227,16 +239,23 @@ export interface StationLevelPlan {
   readonly which: LevelStation;
   /** Höhenänderungen je Rasterzelle (zu addieren, auf 0,1 m gerundet, ohne 0), in fester Reihenfolge (ix, dann iz). */
   readonly changes: Record<string, number>;
-  /** Neigung der Ebene (Betrag, Anteil) und Neigung des Geländes vorher (Ausgleichsebene unter der Halle). */
-  readonly planeSlope: number;
+  /** Höhe der waagerechten Herrichtungsebene (m) und Neigung des Geländes vorher (Ausgleichsebene unter der Halle, Anteil). */
+  readonly height: number;
   readonly groundSlope: number;
   /** Schlechtester Abstand zu Deck/Fahrzeugen vorher (m, siehe `stationConflict`). */
   readonly conflict: number;
-  /** So weit sinkt die Stationsmitte durch den Abtrag (m, ≥ 0). */
+  /** So weit sinkt die Stationsmitte durch die Herrichtung (m; negativ: sie steigt). */
   readonly centerDrop: number;
   /** Breite der Böschung (m). */
   readonly berm: number;
-  /** Bewegte Erde (m³, Abtrag plus Auftrag) und geänderte Fläche (m²). */
+  /** Tiefster Einschnitt und höchste Aufschüttung (m, ≥ 0). */
+  readonly maxCut: number;
+  readonly maxFill: number;
+  /** Rasterpunkte der vollen Ebene (für `LevelGuard.protect`). */
+  readonly flatKeys: readonly string[];
+  /** Abtrag und Auftrag (m³, je ≥ 0), bewegte Erde gesamt (m³) und geänderte Fläche (m²). */
+  readonly cutVolume: number;
+  readonly fillVolume: number;
   readonly volume: number;
   readonly area: number;
 }
@@ -250,22 +269,27 @@ export type StationLevelResult =
 export type LevelTerrain = Pick<Terrain, 'heightAt' | 'contains' | 'zoneAt'>;
 
 export interface LevelGuard {
-  /** Landbesitz: jede Zelle des Bereichs muss dazugehören (sonst wird nicht geebnet). Ohne Angabe keine Prüfung. */
+  /** Landbesitz: jede Zelle des Bereichs muss dazugehören (sonst wird nicht hergerichtet). Ohne Angabe keine Prüfung. */
   readonly land?: GameState['land'];
-  /** Bestehende Anlagen (`levelObstacles`): berührt der Bereich eine davon, wird nicht geebnet. */
+  /** Bestehende Anlagen (`levelObstacles`): berührt der Bereich eine davon, wird nicht hergerichtet. */
   readonly obstacles?: readonly Obstacle[];
-  /** Mindestbreite der Böschung (m); sonst aus der Tiefe am Rand der Ebene. */
+  /** Mindestbreite der Böschung (m); sonst aus der größten Änderung am Rand der Ebene. */
   readonly minBerm?: number;
-  /** Luft unter Deck und Fahrzeugen nach dem Ebnen (m), Standard `LEVEL_TARGET_MARGIN`; kleiner = flacherer Einschnitt. */
-  readonly targetMargin?: number;
+  /** Rasterpunkte, die unverändert bleiben (volle Ebene einer schon hergerichteten Station desselben Lifts). */
+  readonly protect?: ReadonlySet<string>;
 }
 
+/** Grund beim Auslassen: der Hang verlangt einen tieferen Einschnitt als `STATION_MAX_CUT`. */
+export const LEVEL_TOO_STEEP_REASON = 'Einschnitt zu tief';
+
 /**
- * Plant die Ebnung einer Station (ohne etwas zu ändern). Kein Konflikt → `none`. Sonst Ausgleichsebene des Geländes unter der
- * Halle durch die Stationsmitte, in der Neigung so weit verkleinert, dass alle Prüfpunkte `LEVEL_TARGET_MARGIN` Luft haben.
- * Abgetragen wird bis auf die Ebene auf Grundfläche plus `LEVEL_FLAT_MARGIN`, Böschung kosinusförmig; nie aufgefüllt (die
- * Stationsmitte sinkt dadurch um `centerDrop`, meist unter 1 m). Fremdes Land, Fels, Kartenrand oder eine bestehende Anlage im Bereich → `skip`
- * (ganz oder gar nicht: ein abgeschnittener Bereich hinterließe eine Stufe).
+ * Plant die Herrichtung einer Station (ohne etwas zu ändern). Waagerechte Ebene in der mittleren Geländehöhe über die Grundfläche
+ * (Halle plus Anstell-Zone bzw. Rampe; Ausgleich zwischen Abtrag und Auftrag, die Halle bleibt etwa auf ihrer Höhe). Verlangt die
+ * Ebene mehr Aufschüttung als `STATION_MAX_FILL`, rückt sie tiefer (mehr Einschnitt); verlangt sie dann mehr Einschnitt als
+ * `STATION_MAX_CUT` → `skip`. Auf der vollen Ebene (Halle + `LEVEL_FLAT_MARGIN`, Zonen + `LEVEL_ZONE_MARGIN`) wird jeder
+ * Rasterpunkt auf die Ebene gesetzt, in der Böschung läuft die Änderung am nächsten Rand der Ebene kosinusförmig aus (Schnitt
+ * und Auftrag getrennt, nie über die Ebene hinaus). Fremdes Land, Fels, Kartenrand oder eine bestehende Anlage im Bereich →
+ * `skip` (ganz oder gar nicht: ein abgeschnittener Bereich hinterließe eine Stufe). Ganz ebenes Gelände → `none`.
  */
 export function planStationLeveling(
   terrain: LevelTerrain,
@@ -274,115 +298,46 @@ export function planStationLeveling(
   guard: LevelGuard = {},
 ): StationLevelResult {
   if (!levelsStations(lift.type)) return { kind: 'none' };
-  const conflict = stationConflict(terrain, lift, which);
-  if (conflict <= -LEVEL_TRIGGER_MARGIN) return { kind: 'none' };
   const skip = (reason: string): StationLevelResult => ({ kind: 'skip', which, reason });
   const frame = stationFrame(lift, which);
   const c = frame.center;
   const h0 = terrain.heightAt(c.x, c.z);
-  const samples = stationSamples(lift.type);
-
-  // Ausgleichsebene (kleinste Quadrate) über die Hallenpunkte, Gefälle in Stationskoordinaten (je Meter side bzw. along).
-  let sss = 0;
-  let saa = 0;
-  let ssa = 0;
-  let ssh = 0;
-  let sah = 0;
-  let ss = 0;
-  let sa = 0;
-  let sh = 0;
-  let n = 0;
-  for (const s of samples) {
-    const p = worldAt(frame, s.side, s.along);
-    const h = terrain.heightAt(p.x, p.z) - h0;
-    sss += s.side * s.side;
-    saa += s.along * s.along;
-    ssa += s.side * s.along;
-    ssh += s.side * h;
-    sah += s.along * h;
-    ss += s.side;
-    sa += s.along;
-    sh += h;
-    n++;
-  }
-  // Zentrierte Normalgleichungen (die Punkte liegen symmetrisch, der Achsenabschnitt fällt praktisch weg).
-  const cSS = sss - (ss * ss) / n;
-  const cAA = saa - (sa * sa) / n;
-  const cSA = ssa - (ss * sa) / n;
-  const cSH = ssh - (ss * sh) / n;
-  const cAH = sah - (sa * sh) / n;
-  const det = cSS * cAA - cSA * cSA;
-  let gSide = det !== 0 ? (cSH * cAA - cAH * cSA) / det : 0;
-  let gAlong = det !== 0 ? (cAH * cSS - cSH * cSA) / det : 0;
-  const groundSlope = Math.hypot(gSide, gAlong);
-  // Neigung verkleinern, bis jeder Prüfpunkt `LEVEL_TARGET_MARGIN` Luft hat (Richtung bleibt).
-  let k = 1;
-  for (const s of samples) {
-    const rise = gSide * s.side + gAlong * s.along;
-    const allowed = s.limit - (guard.targetMargin ?? LEVEL_TARGET_MARGIN);
-    if (rise > allowed && rise > 0) k = Math.min(k, Math.max(0, allowed) / rise);
-  }
-  gSide *= k;
-  gAlong *= k;
-
+  const conflict = stationConflict(terrain, lift, which);
   const rects = footprint(lift.type, which);
   const toFrame = (x: number, z: number): { side: number; along: number } => {
     const dx = x - c.x;
     const dz = z - c.z;
     return { side: dx * frame.right.x + dz * frame.right.z, along: dx * frame.dir.x + dz * frame.dir.z };
   };
-  // Nur Abtrag (talseitig liegt das Gelände ohnehin unter der Ebene; Auffüllen würde auf steilen Hängen hohe Dämme schütten).
-  // Dabei sinkt die Stationsmitte, deren Höhe bilinear aus den vier Rasterpunkten um sie folgt, um `drop`; die Ebene geht durch
-  // die neue Mitte (Fixpunkt, wenige Schritte), damit Deck und Fahrzeuge zur Ebene passen.
-  let drop = 0;
+
+  // Neigung des Geländes unter der Halle (nur Bericht): Ausgleichsebene über die Hallenpunkte.
+  const groundSlope = hallSlope(terrain, frame, lift.type, h0);
+
+  // Mittlere Geländehöhe über die Grundfläche (Vereinigung der Rechtecke, Raster `SAMPLE_STEP`).
+  let sum = 0;
+  let count = 0;
   {
-    const fx = (c.x + TERRAIN_MAP_WIDTH / 2) / TERRAIN_GRID_STEP;
-    const fz = (c.z + TERRAIN_MAP_DEPTH / 2) / TERRAIN_GRID_STEP;
-    const i = Math.floor(fx);
-    const j = Math.floor(fz);
-    const tx = fx - i;
-    const tz = fz - j;
-    const nodes = [
-      { ix: i, iz: j, w: (1 - tx) * (1 - tz) },
-      { ix: i + 1, iz: j, w: tx * (1 - tz) },
-      { ix: i, iz: j + 1, w: (1 - tx) * tz },
-      { ix: i + 1, iz: j + 1, w: tx * tz },
-    ].map((node) => {
-      const f = toFrame(gridX(node.ix), gridZ(node.iz));
-      return { w: node.w, h: terrain.heightAt(gridX(node.ix), gridZ(node.iz)), rise: gSide * f.side + gAlong * f.along };
-    });
-    for (let step = 0; step < 8; step++) {
-      let centre = 0;
-      for (const node of nodes) centre += node.w * Math.min(node.h, h0 - drop + node.rise);
-      drop = h0 - centre;
-    }
-  }
-  const plane = (side: number, along: number): number => h0 - drop + gSide * side + gAlong * along;
-  const distance = (side: number, along: number): number => {
-    let d = Infinity;
-    for (const r of rects) d = Math.min(d, rectDistance(r, side, along));
-    return d;
-  };
-  /** Abtrag am Rand der Ebene in Richtung des Punktes (side, along) im Abstand `d` (> `LEVEL_FLAT_MARGIN`) von der Grundfläche. */
-  const edgeDepthAt = (side: number, along: number, d: number): number => {
-    let best: FrameRect | null = null;
-    let bestD = Infinity;
+    let s0 = Infinity;
+    let s1 = -Infinity;
+    let a0 = Infinity;
+    let a1 = -Infinity;
     for (const r of rects) {
-      const rd = rectDistance(r, side, along);
-      if (rd < bestD) {
-        bestD = rd;
-        best = r;
+      s0 = Math.min(s0, r.side0);
+      s1 = Math.max(s1, r.side1);
+      a0 = Math.min(a0, r.along0);
+      a1 = Math.max(a1, r.along1);
+    }
+    for (let side = s0; side <= s1 + 1e-9; side += SAMPLE_STEP) {
+      for (let along = a0; along <= a1 + 1e-9; along += SAMPLE_STEP) {
+        if (!rects.some((r) => rectDistance(r, side, along) === 0)) continue;
+        const p = worldAt(frame, side, along);
+        sum += terrain.heightAt(p.x, p.z);
+        count++;
       }
     }
-    if (!best) return 0;
-    const ns = Math.min(Math.max(side, best.side0), best.side1);
-    const na = Math.min(Math.max(along, best.along0), best.along1);
-    const t = LEVEL_FLAT_MARGIN / d;
-    const qs = ns + (side - ns) * t;
-    const qa = na + (along - na) * t;
-    const q = worldAt(frame, qs, qa);
-    return Math.max(0, terrain.heightAt(q.x, q.z) - plane(qs, qa));
-  };
+  }
+  const mean = count > 0 ? sum / count : h0;
+
   // Reichweite der Grundfläche in Weltkoordinaten (Ecken der Rechtecke).
   const corners: Vec2[] = [];
   for (const r of rects) for (const side of [r.side0, r.side1]) for (const along of [r.along0, r.along1]) corners.push(worldAt(frame, side, along));
@@ -396,9 +351,9 @@ export function planStationLeveling(
     };
   };
 
-  // Böschungsbreite aus der tiefsten Änderung am Rand der vollen Ebene: die Kosinus-Flanke fügt höchstens
-  // `LEVEL_BERM_EXTRA_SLOPE` Neigung hinzu (größte Steigung der Flanke = Tiefe · π / (2 · Breite)).
-  let edgeDepth = 0;
+  // Höchster und tiefster Rasterpunkt der vollen Ebene: daraus Höhe der Ebene (Auftrag begrenzt) und Böschungsbreite.
+  let lowest = Infinity;
+  let highest = -Infinity;
   {
     const r = cellRange(LEVEL_FLAT_MARGIN);
     for (let ix = r.i0; ix <= r.i1; ix++) {
@@ -406,30 +361,55 @@ export function planStationLeveling(
         const x = gridX(ix);
         const z = gridZ(iz);
         const f = toFrame(x, z);
-        if (distance(f.side, f.along) > LEVEL_FLAT_MARGIN) continue;
-        edgeDepth = Math.max(edgeDepth, terrain.heightAt(x, z) - plane(f.side, f.along));
+        if (beyondFlat(rects, f.side, f.along).e > 0) continue;
+        const h = terrain.heightAt(x, z);
+        lowest = Math.min(lowest, h);
+        highest = Math.max(highest, h);
       }
     }
   }
-  const wanted = (edgeDepth * Math.PI) / (2 * LEVEL_BERM_EXTRA_SLOPE);
+  if (lowest === Infinity) return { kind: 'none' };
+  const height = Math.min(mean, lowest + STATION_MAX_FILL);
+  const flatCut = Math.max(0, highest - height);
+  const flatFill = Math.max(0, height - lowest);
+  if (flatCut > STATION_MAX_CUT) return skip(LEVEL_TOO_STEEP_REASON);
+
+  // Böschungsbreite aus der größten Änderung am Rand der vollen Ebene: die Kosinus-Flanke fügt höchstens
+  // `LEVEL_BERM_EXTRA_SLOPE` Neigung hinzu (größte Steigung der Flanke = Tiefe · π / (2 · Breite)).
+  const wanted = (Math.max(flatCut, flatFill) * Math.PI) / (2 * LEVEL_BERM_EXTRA_SLOPE);
   const berm = Math.min(LEVEL_MAX_BERM, Math.max(guard.minBerm ?? 0, LEVEL_MIN_BERM, Math.ceil(wanted / TERRAIN_GRID_STEP) * TERRAIN_GRID_STEP));
 
-  const reach = LEVEL_FLAT_MARGIN + berm;
-  const r = cellRange(reach);
+  /** Höhe über der Ebene (m, positiv = Schnitt) am Rand der vollen Ebene in Richtung des Punktes (side, along) jenseits davon. */
+  const edgeOffset = (rect: FrameRect, side: number, along: number): number => {
+    const ns = Math.min(Math.max(side, rect.side0), rect.side1);
+    const na = Math.min(Math.max(along, rect.along0), rect.along1);
+    const d = Math.hypot(side - ns, along - na);
+    if (d <= 0) return 0;
+    const t = rect.margin / d;
+    const q = worldAt(frame, ns + (side - ns) * t, na + (along - na) * t);
+    return terrain.heightAt(q.x, q.z) - height;
+  };
+
+  const r = cellRange(LEVEL_FLAT_MARGIN + berm);
   const obstacles = (guard.obstacles ?? []).filter((o) => {
     const b = boxOfPoints(o.points, o.radius + LEVEL_OBSTACLE_MARGIN);
     return b.x0 <= gridX(r.i1) && b.x1 >= gridX(r.i0) && b.z0 <= gridZ(r.j1) && b.z1 >= gridZ(r.j0);
   });
   const changes: Record<string, number> = {};
-  let volume = 0;
+  const flatKeys: string[] = [];
+  let cutVolume = 0;
+  let fillVolume = 0;
+  let maxCut = 0;
+  let maxFill = 0;
   let area = 0;
+  const cell = TERRAIN_GRID_STEP * TERRAIN_GRID_STEP;
   for (let ix = r.i0; ix <= r.i1; ix++) {
     for (let iz = r.j0; iz <= r.j1; iz++) {
       const x = gridX(ix);
       const z = gridZ(iz);
       const f = toFrame(x, z);
-      const d = distance(f.side, f.along);
-      if (d >= reach) continue;
+      const { e, rect } = beyondFlat(rects, f.side, f.along);
+      if (e >= berm || !rect) continue;
       // Bereich (auch Zellen ohne Änderung) prüfen: Karte, Fels, Land, bestehende Anlagen.
       if (!terrain.contains(x, z)) return skip('Kartenrand');
       if (terrain.zoneAt(x, z) === 'highAlpine') return skip('Fels');
@@ -438,24 +418,73 @@ export function planStationLeveling(
         const hit = o.points.length === 1 ? { distance: Math.hypot((o.points[0] as Vec2).x - x, (o.points[0] as Vec2).z - z) } : closestPointOnPolyline(o.points, { x, z });
         if (hit && hit.distance < o.radius + LEVEL_OBSTACLE_MARGIN) return skip('Anlage im Bereich');
       }
-      // Nur über der Ebene abtragen: auf der Ebene bis auf sie, in der Böschung die Tiefe am nächsten Rand der Ebene, kosinusförmig
-      // auslaufend (nicht die mit dem Weg wachsende Tiefe unter der verlängerten Ebene: auf steiler werdenden Hängen würde der
-      // Einschnitt sonst immer tiefer).
-      const below = terrain.heightAt(x, z) - plane(f.side, f.along);
-      if (below <= 0) continue;
-      let cut = below;
-      if (d > LEVEL_FLAT_MARGIN) cut = Math.min(below, levelWeight(d, berm) * edgeDepthAt(f.side, f.along, d));
-      const change = -cut;
+      // Auf der Ebene bis auf sie; in der Böschung höchstens die Änderung am nächsten Rand der Ebene gleicher Art (Schnitt oder
+      // Auftrag), kosinusförmig auslaufend und nie über die Ebene hinaus (auf steiler werdenden Hängen würde der Einschnitt sonst
+      // immer tiefer, und talseitig entstünde ein Damm).
+      const key = cellKey(ix, iz);
+      if (e <= 0) flatKeys.push(key);
+      if (guard.protect?.has(key)) continue;
+      const above = terrain.heightAt(x, z) - height;
+      let change = -above;
+      if (e > 0) {
+        const w = levelWeight(e, berm, 0);
+        const edge = edgeOffset(rect, f.side, f.along);
+        // Der Rand liegt zwischen den Rasterpunkten: höchstens so viel wie auf der Ebene selbst (Auftrag bleibt ≤ `STATION_MAX_FILL`).
+        change = above > 0 ? -Math.min(above, w * Math.min(flatCut, Math.max(0, edge))) : Math.min(-above, w * Math.min(flatFill, Math.max(0, -edge)));
+      }
       if (Math.abs(change) < LEVEL_MIN_CHANGE) continue;
       const rounded = roundDelta(change);
       if (rounded === 0) continue;
-      changes[cellKey(ix, iz)] = rounded;
-      volume += Math.abs(rounded) * TERRAIN_GRID_STEP * TERRAIN_GRID_STEP;
-      area += TERRAIN_GRID_STEP * TERRAIN_GRID_STEP;
+      changes[key] = rounded;
+      if (rounded < 0) {
+        cutVolume -= rounded * cell;
+        maxCut = Math.max(maxCut, -rounded);
+      } else {
+        fillVolume += rounded * cell;
+        maxFill = Math.max(maxFill, rounded);
+      }
+      area += cell;
     }
   }
   if (area === 0) return { kind: 'none' };
-  return { kind: 'plan', which, changes, planeSlope: Math.hypot(gSide, gAlong), groundSlope, conflict, centerDrop: drop, berm, volume, area };
+  return {
+    kind: 'plan',
+    which,
+    changes,
+    height,
+    groundSlope,
+    conflict,
+    centerDrop: h0 - height,
+    berm,
+    maxCut,
+    maxFill,
+    flatKeys,
+    cutVolume,
+    fillVolume,
+    volume: cutVolume + fillVolume,
+    area,
+  };
+}
+
+/** Neigung (Anteil) der Ausgleichsebene (kleinste Quadrate) über die Hallenpunkte. */
+function hallSlope(terrain: Pick<Terrain, 'heightAt'>, frame: StationFrame, type: LiftType, h0: number): number {
+  const spec = STATION_SPECS[type];
+  let sss = 0;
+  let saa = 0;
+  let ssh = 0;
+  let sah = 0;
+  for (const side of steps(spec.width / 2)) {
+    for (const along of steps(spec.length / 2)) {
+      const p = worldAt(frame, side, along);
+      const h = terrain.heightAt(p.x, p.z) - h0;
+      sss += side * side;
+      saa += along * along;
+      ssh += side * h;
+      sah += along * h;
+    }
+  }
+  // Die Punkte liegen symmetrisch um die Mitte: die Normalgleichungen zerfallen.
+  return Math.hypot(sss > 0 ? ssh / sss : 0, saa > 0 ? sah / saa : 0);
 }
 
 /** Stationen eines Lifts in fester Reihenfolge. */
@@ -463,33 +492,35 @@ export function levelStationsOf(lift: Pick<Lift, 'middle'>): LevelStation[] {
   return lift.middle ? ['bottom', 'middle', 'top'] : ['bottom', 'top'];
 }
 
-/** Zustandsteile, die die Ebnungsplanung liest (`GameState` passt; die Bau-Vorschau übergibt nur diese Felder). */
+/** Zustandsteile, die die Herrichtungsplanung liest (`GameState` passt; die Bau-Vorschau übergibt nur diese Felder). */
 export type LevelWorld = Pick<GameState, 'lifts' | 'pistes' | 'huts' | 'garages' | 'hotels' | 'parking' | 'land' | 'terrain'>;
 /** Lift für die Planung: ein gebauter Lift oder die geplante Trasse der Vorschau (die Id zählt nur zum Ausschließen). */
 export type LevelLift = Pick<Lift, 'id' | 'type' | 'bottom' | 'top' | 'middle'>;
 
 export interface LiftLevelResult {
-  /** Höhenänderungen aller angenommenen Stationen (zu addieren); leer, wenn nichts geebnet wird. */
+  /** Höhenänderungen aller angenommenen Stationen (zu addieren); leer, wenn nichts hergerichtet wird. */
   readonly changes: Record<string, number>;
   readonly volume: number;
   readonly area: number;
-  /** Je Station das Ergebnis (geebnet, übersprungen mit Grund, nicht nötig). */
+  /** Je Station das Ergebnis (hergerichtet, übersprungen mit Grund, nicht nötig). */
   readonly stations: readonly StationLevelOutcome[];
 }
 
 export interface StationLevelOutcome {
   readonly which: LevelStation;
-  /** `leveled`, `none` (nicht nötig) oder der Grund, warum nicht geebnet wird. */
+  /** `leveled`, `none` (Gelände schon eben) oder der Grund, warum nicht hergerichtet wird. */
   readonly result: string;
-  /** Angenommener Plan und die dafür verwendete Luft (nur bei `leveled`). */
+  /** Angenommener Plan (nur bei `leveled`). */
   readonly plan?: StationLevelPlan;
-  readonly targetMargin?: number;
 }
 
 /**
- * Ebnung aller Stationen eines gerade gebauten Lifts (er steht schon in `state.lifts`). Je Station: planen, dann mit dem
- * Gelände danach prüfen, dass der Lift selbst baubar bleibt, keine bestehende Anlage ungültig wird (`findDestroyed`) und keine
- * vorher bebaubare Stelle unbebaubar wird; sonst diese Station auslassen. Ändert nichts; anwenden mit `commitTerrainDeltas`.
+ * Herrichtung aller Stationen eines gerade gebauten Lifts (er steht schon in `state.lifts`). Je Station: planen, dann mit dem
+ * Gelände danach prüfen, dass der Lift selbst baubar bleibt (Trasse, Seil und Bodenfreiheit der Fahrzeuge über
+ * `evaluateLift`), keine bestehende Anlage ungültig wird (`findDestroyed`) und keine vorher bebaubare Stelle unbebaubar wird;
+ * scheitert nur die Steilheit, mit breiterer Böschung erneut, sonst diese Station auslassen. Überschneiden sich die Bereiche
+ * zweier Stationen desselben Lifts (kurzer Lift), plant die spätere auf dem Gelände nach der früheren und lässt deren volle
+ * Ebene unberührt. Ändert nichts; anwenden mit `commitTerrainDeltas` (die Änderungen sind zu addieren).
  */
 export function planLiftLeveling(terrain: Terrain, state: LevelWorld, lift: LevelLift): LiftLevelResult {
   const empty: LiftLevelResult = { changes: {}, volume: 0, area: 0, stations: [] };
@@ -498,18 +529,22 @@ export function planLiftLeveling(terrain: Terrain, state: LevelWorld, lift: Leve
   const others = { ...state, lifts: state.lifts.filter((l) => l.id !== lift.id) };
   const request = { type: lift.type, bottom: lift.bottom, top: lift.top, ...(lift.middle ? { middle: lift.middle } : {}) };
   let accepted: Record<string, number> = {};
+  const protect = new Set<string>();
   let volume = 0;
   let area = 0;
   const stations: StationLevelOutcome[] = [];
   for (const which of levelStationsOf(lift)) {
+    // Jede weitere Station wird auf dem Gelände nach den schon angenommenen geplant: ihre Böschung läuft in deren Böschung aus
+    // (kurze Lifte, überschneidende Bereiche), deren volle Ebene bleibt unberührt.
+    const base = applyDeltas(state.terrain.deltas, accepted);
+    if (!base.ok) break;
+    const current = Object.keys(accepted).length === 0 ? terrain : terrain.withDeltas(base.deltas, state.terrain.revision + 1);
     let minBerm = 0;
-    let margin = 0;
     let outcome = 'none';
-    let taken: { plan: StationLevelPlan; targetMargin: number } | null = null;
-    // Erst die schmalste Böschung, dann breitere, solange nur die Steilheit scheitert; danach mit weniger Luft (flacherer Einschnitt).
+    let taken: StationLevelPlan | null = null;
+    // Erst die schmalste Böschung, dann breitere, solange nur die Steilheit scheitert.
     for (;;) {
-      const targetMargin = LEVEL_TARGET_MARGINS[margin] ?? LEVEL_TARGET_MARGIN;
-      const plan = planStationLeveling(terrain, lift, which, { land: state.land, obstacles, minBerm, targetMargin });
+      const plan = planStationLeveling(current, lift, which, { land: state.land, obstacles, minBerm, protect });
       if (plan.kind === 'none') {
         outcome = 'none';
         break;
@@ -518,43 +553,33 @@ export function planLiftLeveling(terrain: Terrain, state: LevelWorld, lift: Leve
         outcome = plan.reason;
         break;
       }
-      // Überschneidet sich der Bereich mit einer schon angenommenen Station desselben Lifts (kurzer Lift), auslassen.
-      if (Object.keys(plan.changes).some((key) => key in accepted)) {
-        outcome = 'Überschneidung mit der anderen Station';
-        break;
-      }
-      const merged = { ...accepted, ...plan.changes };
-      const total = applyDeltas(state.terrain.deltas, merged);
-      if (!total.ok) {
-        outcome = total.reason;
+      const merged = applyDeltas(accepted, plan.changes);
+      const total = merged.ok ? applyDeltas(state.terrain.deltas, merged.deltas) : merged;
+      if (!merged.ok || !total.ok) {
+        outcome = total.ok ? 'ungültig' : total.reason;
         break;
       }
       const after = terrain.withDeltas(total.deltas, state.terrain.revision + 1);
-      const failure = validate(terrain, after, others, request, plan.changes, deltaBounds(plan.changes));
+      const failure = validate(current, after, others, request, plan.changes, deltaBounds(plan.changes));
       if (failure === null) {
-        accepted = merged;
+        accepted = merged.deltas;
+        for (const key of plan.flatKeys) protect.add(key);
         volume += plan.volume;
         area += plan.area;
         outcome = 'leveled';
-        taken = { plan, targetMargin };
+        taken = plan;
         break;
       }
       outcome = failure.reason;
-      if (!failure.steep) break;
-      if (plan.berm < LEVEL_MAX_BERM) {
-        minBerm = plan.berm + LEVEL_BERM_STEP;
-        continue;
-      }
-      if (margin + 1 >= LEVEL_TARGET_MARGINS.length) break;
-      margin++;
-      minBerm = 0;
+      if (!failure.steep || plan.berm >= LEVEL_MAX_BERM) break;
+      minBerm = plan.berm + LEVEL_BERM_STEP;
     }
-    stations.push(taken ? { which, result: outcome, plan: taken.plan, targetMargin: taken.targetMargin } : { which, result: outcome });
+    stations.push(taken ? { which, result: outcome, plan: taken } : { which, result: outcome });
   }
   return { changes: accepted, volume, area, stations };
 }
 
-/** Grund, warum die Ebnung nicht angenommen wird; `steep`: nur zu steil (eine breitere Böschung kann helfen). */
+/** Grund, warum die Herrichtung nicht angenommen wird; `steep`: nur zu steil (eine breitere Böschung kann helfen). */
 interface Failure {
   readonly reason: string;
   readonly steep: boolean;
@@ -569,7 +594,7 @@ function validate(
   bounds: TerrainBounds | null,
 ): Failure | null {
   if (!bounds) return { reason: 'keine Änderung', steep: false };
-  // Der Lift selbst bleibt baubar (u. a. Trassensteigung über die Böschung, Stationsgefälle).
+  // Der Lift selbst bleibt baubar (u. a. Trassensteigung über die Böschung, Stationsgefälle, Seil und Bodenfreiheit).
   const self = evaluateLift(after, [], request);
   if (!self.ok) return { reason: `Lift wäre danach nicht baubar: ${self.reason ?? 'ungültig'}`, steep: true };
   const destroyed = findDestroyed(before, () => after, others, bounds);
@@ -596,31 +621,47 @@ function validate(
   return null;
 }
 
-/**
- * Umriss der vollen Ebene einer Station (Weltkoordinaten, geschlossener Linienzug): Hallen- und Zonenrechteck in
- * Stationskoordinaten, um `LEVEL_FLAT_MARGIN` erweitert. Die Böschung dahinter ist nicht eingezeichnet. Nur Anzeige.
- */
-export function levelOutline(lift: Pick<Lift, 'type' | 'bottom' | 'top' | 'middle'>, which: LevelStation): Vec2[] {
-  const frame = stationFrame(lift, which);
+/** Rechteck der vollen Ebene einer Station in Stationskoordinaten (Hülle der Rechtecke samt ihrem Rand). */
+function flatHull(type: LiftType, which: LevelStation): { side0: number; side1: number; along0: number; along1: number } {
   let side0 = Infinity;
   let side1 = -Infinity;
   let along0 = Infinity;
   let along1 = -Infinity;
-  for (const r of footprint(lift.type, which)) {
-    side0 = Math.min(side0, r.side0);
-    side1 = Math.max(side1, r.side1);
-    along0 = Math.min(along0, r.along0);
-    along1 = Math.max(along1, r.along1);
+  for (const r of footprint(type, which)) {
+    side0 = Math.min(side0, r.side0 - r.margin);
+    side1 = Math.max(side1, r.side1 + r.margin);
+    along0 = Math.min(along0, r.along0 - r.margin);
+    along1 = Math.max(along1, r.along1 + r.margin);
   }
-  const m = LEVEL_FLAT_MARGIN;
-  const corner = (side: number, along: number): Vec2 => worldAt(frame, side, along);
-  const first = corner(side0 - m, along0 - m);
-  return [first, corner(side1 + m, along0 - m), corner(side1 + m, along1 + m), corner(side0 - m, along1 + m), first];
+  return { side0, side1, along0, along1 };
 }
 
-/** Ergebnis der Bau-Vorschau: welche Stationen der geplanten Trasse geebnet würden, mit Umriss. */
+/**
+ * Umriss der Herrichtung einer Station (Weltkoordinaten, geschlossene Linienzüge): die volle Ebene (Hülle von Halle, Anstell-Zone
+ * bzw. Rampe samt Rand) und, wenn `berm` angegeben ist, der äußere Rand der Böschung. Nur Anzeige.
+ */
+export function levelOutline(lift: Pick<Lift, 'type' | 'bottom' | 'top' | 'middle'>, which: LevelStation, berm?: number): Vec2[][] {
+  const frame = stationFrame(lift, which);
+  const hull = flatHull(lift.type, which);
+  const rect = (m: number): Vec2[] => {
+    const corner = (side: number, along: number): Vec2 => worldAt(frame, side, along);
+    const first = corner(hull.side0 - m, hull.along0 - m);
+    return [first, corner(hull.side1 + m, hull.along0 - m), corner(hull.side1 + m, hull.along1 + m), corner(hull.side0 - m, hull.along1 + m), first];
+  };
+  return berm === undefined ? [rect(0)] : [rect(0), rect(berm)];
+}
+
+/** Herrichtung einer Station in der Bau-Vorschau: tiefster Einschnitt und höchste Aufschüttung (m). */
+export interface LevelPreviewStation {
+  readonly which: LevelStation;
+  readonly maxCut: number;
+  readonly maxFill: number;
+}
+
+/** Ergebnis der Bau-Vorschau: welche Stationen der geplanten Trasse spürbar hergerichtet würden, mit Umrissen. */
 export interface LevelPreview {
   readonly stations: readonly LevelStation[];
+  readonly details: readonly LevelPreviewStation[];
   readonly outlines: readonly (readonly Vec2[])[];
 }
 
@@ -650,19 +691,27 @@ function previewKey(world: LevelWorld, lift: LevelLift): string {
 }
 
 /**
- * Bau-Vorschau: welche Stationen würde `buildLift` für diese Trasse ebnen (dieselbe Planung wie `planLiftLeveling`, ändert
- * nichts). Billige Vorprüfung zuerst (`stationConflict`, nur Höhenabfragen): ohne Auslöser keine Planung. Ein Eintrag
- * Zwischenspeicher; der Schlüssel enthält Trasse, Geländerevision und die Zahl der Anlagen.
+ * Bau-Vorschau: wie würde `buildLift` die Stationen dieser Trasse herrichten (dieselbe Planung wie `planLiftLeveling`, ändert
+ * nichts). Genannt werden nur Stationen mit einer Änderung ab `LEVEL_NOTE_MIN_CHANGE` (im Flachen schweigt die Vorschau). Ein
+ * Eintrag Zwischenspeicher; der Schlüssel enthält Trasse, Geländerevision und die Zahl der Anlagen.
  */
 export function previewLiftLeveling(terrain: Terrain, world: LevelWorld, lift: LevelLift): LevelPreview {
-  const none: LevelPreview = { stations: [], outlines: [] };
+  const none: LevelPreview = { stations: [], details: [], outlines: [] };
   if (!levelsStations(lift.type)) return none;
-  if (levelStationsOf(lift).every((which) => stationConflict(terrain, lift, which) <= -LEVEL_TRIGGER_MARGIN)) return none;
   const key = previewKey(world, lift);
   if (previewCache && previewCache.key === key && previewCache.terrain === terrain) return previewCache.result;
   const plan = planLiftLeveling(terrain, world, lift);
-  const leveled = plan.stations.filter((s) => s.result === 'leveled').map((s) => s.which);
-  const result: LevelPreview = leveled.length === 0 ? none : { stations: leveled, outlines: leveled.map((which) => levelOutline(lift, which)) };
+  const shown = plan.stations.filter(
+    (s): s is StationLevelOutcome & { plan: StationLevelPlan } => s.result === 'leveled' && !!s.plan && Math.max(s.plan.maxCut, s.plan.maxFill) >= LEVEL_NOTE_MIN_CHANGE,
+  );
+  const result: LevelPreview =
+    shown.length === 0
+      ? none
+      : {
+          stations: shown.map((s) => s.which),
+          details: shown.map((s) => ({ which: s.which, maxCut: s.plan.maxCut, maxFill: s.plan.maxFill })),
+          outlines: shown.flatMap((s) => levelOutline(lift, s.which, s.plan.berm)),
+        };
   previewCache = { key, terrain, result };
   return result;
 }

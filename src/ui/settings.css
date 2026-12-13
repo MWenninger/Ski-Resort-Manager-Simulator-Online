@@ -92,6 +92,31 @@
   margin-top: var(--sp-4);
 }
 
+/* Fünf Farbknöpfe für die Jacke der Fahrerfigur (Farbe je Knopf als Datenwert gesetzt, Rahmen nur über Variablen) */
+.settings-swatches {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.settings-swatch {
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 2px solid var(--c-line-strong);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.settings-swatch.is-selected {
+  border-color: var(--c-ink);
+  box-shadow: 0 0 0 2px var(--c-accent);
+}
+
+.settings-swatch:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
+}
+
 /* Bildrate oben in der Mitte */
 .fps-counter {
   position: absolute;
@@ -115,4 +140,65 @@
   right: 14px;
   display: flex;
   gap: 8px;
+}
+
+/* Leistungstest (src/ui/bench-panel.ts) */
+.bench-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.bench-status {
+  min-height: 1.2em;
+  margin-top: var(--sp-2);
+}
+
+.bench-table {
+  width: 100%;
+  margin-top: var(--sp-2);
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.bench-table th,
+.bench-table td {
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--c-line);
+  text-align: left;
+}
+
+.bench-table th {
+  color: var(--c-ink-muted);
+  font-weight: 700;
+}
+
+.bench-table .bench-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bench-gain {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-base);
+  font-weight: 700;
+}
+
+.bench-fallback {
+  width: 100%;
+  min-height: 8em;
+  margin-top: var(--sp-2);
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--r-md);
+  background: var(--c-surface-solid);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+
+.bench-fallback:focus-visible,
+.bench-buttons .btn:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
 }

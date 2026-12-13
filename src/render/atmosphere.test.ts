@@ -12,9 +12,12 @@ import {
   installAtmosphere,
   landRectsUniform,
   setAtmosphereLand,
+  setAtmospherePanorama,
   setAtmosphereProfile,
   updateAtmosphere,
+  updateSky,
 } from './atmosphere';
+import { panoramaSpec } from './sky-model';
 import { createBillboardMaterial } from '../terrain/billboard';
 import { createTreeFadeUniform, installTreeFade } from '../terrain/tree-fade';
 import { installProfileShader } from '../terrain/view';
@@ -69,14 +72,19 @@ describe('Baustein', () => {
     expect(shader.vertexShader).toContain('atmoEdge( cameraPosition.xz + vAtmoRay.xz )');
     expect(shader.fragmentShader).not.toContain('#include <fog_fragment>');
     expect(shader.fragmentShader).toContain('atmoTransmittance( cameraPosition.y, vAtmoRay )');
-    expect(shader.fragmentShader).toContain('atmoSky( atmoDir ), vAtmoEdge )');
-    expect(shader.fragmentShader).not.toContain('ATMO_SKY');
+    // Himmel nur bei Randfaktor > 0 (eigenes Land rechnet ihn nicht), Zusätze (Wolken, Glanz, Fernberge) erst ab 0,6, bei 1 voll.
+    expect(shader.fragmentShader).toContain('if ( vAtmoEdge > 0.0 ) atmoColor = mix( atmoColor, atmoSkyWith( atmoDir, smoothstep( 0.60, 1.0, vAtmoEdge ) ), vAtmoEdge );');
+    expect(shader.fragmentShader).not.toContain('#define ATMO_SKY');
     expect(shader.fragmentShader).not.toContain('discard');
     // Die Mischung steht nicht in einem USE_FOG-Block (gilt ohne scene.fog).
     const at = shader.fragmentShader.indexOf('vec3 atmoDir');
-    const tail = shader.fragmentShader.slice(shader.fragmentShader.indexOf('#include <colorspace_fragment>'));
-    expect(tail.indexOf('vec3 atmoDir')).toBeGreaterThan(0);
-    expect(tail).not.toContain('USE_FOG');
+    // Bildweg W1a: Mischung linear vor dem Tone-Mapping (gleich auf jeder Qualitätsstufe), Hin- und Rückweg über sRGB.
+    const tonemap = shader.fragmentShader.indexOf('#include <tonemapping_fragment>');
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(tonemap);
+    expect(shader.fragmentShader.slice(at, tonemap)).toContain('sRGBTransferOETF');
+    expect(shader.fragmentShader.slice(at, tonemap)).toContain('sRGBTransferEOTF');
+    expect(shader.fragmentShader.slice(shader.fragmentShader.indexOf('void main()'), tonemap)).not.toContain('USE_FOG');
     // Funktionen stehen vor ihrer Benutzung
     expect(shader.fragmentShader.indexOf('vec3 atmoSky(')).toBeLessThan(at);
     expect(shader.vertexShader.indexOf('vec2 atmoEdge(')).toBeLessThan(shader.vertexShader.indexOf('vAtmoRay = '));
@@ -87,7 +95,7 @@ describe('Baustein', () => {
     installAtmosphere(material, 'sky');
     const shader = compile(material, LIB.basic);
     expect(shader.fragmentShader).toContain('#define ATMO_SKY');
-    expect(shader.fragmentShader).toContain('gl_FragColor.rgb = atmoSky( atmoDir );');
+    expect(shader.fragmentShader).toContain('gl_FragColor.rgb = sRGBTransferEOTF( vec4( atmoSky( atmoDir ), 1.0 ) ).rgb;');
     expect(shader.fragmentShader).not.toContain('vAtmoEdge');
     expect(shader.vertexShader).not.toContain('vAtmoEdge');
     expect(shader.vertexShader).toContain('vAtmoRay = ');
@@ -250,5 +258,46 @@ describe('Regler (Uniforms für Dichten und Rampen)', () => {
     expect(shader.uniforms).toHaveProperty('uAtmoFog');
     expect(shader.uniforms).toHaveProperty('uAtmoEdge');
     expect(shader.uniforms).toHaveProperty('uAtmoRamp');
+    // Wolken, Sonne und Fernberge laufen über dieselben Uniforms (auch Böden, weil die Kulisse bei Randfaktor 1 Himmel ist).
+    for (const name of ['uSkySun', 'uSkyCloud', 'uPanoRidge', 'uPanoFreq', 'uPanoPhase', 'uPanoMisc']) expect(shader.uniforms).toHaveProperty(name);
+  });
+
+  it('Himmelsdetail, Wolkenwind, Sonnenfarbe und Fernberge landen in den Uniforms', () => {
+    updateSky(0, 120, 340);
+    expect(atmosphereUniforms.uSkyCloud.value.toArray().slice(0, 3)).toEqual([120, 340, 0]);
+    updateSky(1, 0, 0);
+    updateAtmosphere(
+      {
+        direction: new THREE.Vector3(0, 1, 0),
+        haze: new THREE.Color(0xb4d4ee),
+        sunHaze: new THREE.Color(0xfff0dc),
+        skyLow: new THREE.Color(0x9cc8f0),
+        zenith: new THREE.Color(0x3f86d0),
+        sunColor: new THREE.Color(0xffd09a),
+      },
+      1000,
+    );
+    expect(atmosphereUniforms.uSkySun.value.y).toBeCloseTo(0xd0 / 255, 4);
+    const spec = panoramaSpec(9, 1000, 2700, 1700);
+    setAtmospherePanorama(spec);
+    expect(atmosphereUniforms.uPanoMisc.value.w).toBe(1);
+    expect(atmosphereUniforms.uPanoRidge.value[2]!.toArray()).toEqual([...spec.ridge[2]!]);
+    expect(atmosphereUniforms.uPanoFreq.value[0]!.toArray()).toEqual([...spec.freq[0]!]);
+    setAtmospherePanorama(null);
+    expect(atmosphereUniforms.uPanoMisc.value.w).toBe(0);
+  });
+
+  it('Kuppel und Kulisse rufen dieselbe Himmelsfunktion (Kernbedingung), nur die Kuppel zeichnet die Sonnenscheibe', () => {
+    const sky = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
+    installAtmosphere(sky, 'sky');
+    const ground = new THREE.MeshLambertMaterial();
+    installAtmosphere(ground, 'surface');
+    const skyShader = compile(sky, LIB.basic);
+    const groundShader = compile(ground);
+    // atmoSky( dir ) = atmoSkyWith( dir, 1.0 ): der Boden bei Randfaktor 1 nimmt dieselben Zusätze voll.
+    for (const shader of [skyShader, groundShader]) expect(shader.fragmentShader).toContain('return atmoSkyWith( dir, 1.0 );');
+    expect(groundShader.fragmentShader).toContain('smoothstep( 0.60, 1.0, vAtmoEdge )');
+    expect(skyShader.fragmentShader.indexOf('#define ATMO_SKY')).toBeLessThan(skyShader.fragmentShader.indexOf('#ifdef ATMO_SKY'));
+    expect(groundShader.fragmentShader).not.toContain('#define ATMO_SKY');
   });
 });

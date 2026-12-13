@@ -22,24 +22,24 @@ export type PlacedKind = 'hut' | 'garage' | 'hotel';
  */
 export const BUILDING_CLEARANCE = {
   /** Garage und Hotel (Gebäude gegen Gebäude). */
-  'garage|hotel': 50,
-  /** Garage (rund 40 m lang) und Hütte (rund 22 m) sollen sich nicht berühren. */
-  'garage|hut': 45,
-  'garage|station': 45,
+  'garage|hotel': 35,
+  /** Garage (22 × 9 m) und Hütte (10 bis 18 m breit): halbe Längen 11 + 9 plus rund 8 m Lücke (Maßstab, Welle C1: Werte alle auf echte Gebäudemaße, vorher für die 2,2-fach vergrößerten Gebäude). */
+  'garage|hut': 30,
+  'garage|station': 30,
   /** Zwischen zwei Garagen. */
-  'garage|garage': 70,
-  'hotel|hut': 50,
-  'hotel|station': 45,
+  'garage|garage': 36,
+  'hotel|hut': 30,
+  'hotel|station': 32,
   /** Zwischen zwei Hütten. */
-  'hut|hut': 50,
-  'hut|station': 32,
+  'hut|hut': 28,
+  'hut|station': 28,
 } as const;
 
 /** Mindestabstand zur Parkfläche (m) je Gebäudeart (Station: nur nicht auf der Fläche, siehe `stationBuildingConflict` in resort/lift-rules.ts). */
-export const PARKING_CLEARANCE = { hut: 20, garage: 45, hotel: 30 } as const;
+export const PARKING_CLEARANCE = { hut: 11, garage: 20, hotel: 16 } as const;
 
 /** Abstand zum Pistenrand (m) über die halbe Pistenbreite hinaus: nicht auf der Piste (gleiche Werte gelten umgekehrt für den Pistenbau). */
-export const PISTE_MARGIN = { hut: 14, garage: 24, hotel: 30 } as const;
+export const PISTE_MARGIN = { hut: 10, garage: 15, hotel: 19 } as const;
 
 /** Mindestabstand zweier Gebäudearten (symmetrisch); `undefined`, wenn das Paar nicht in der Tabelle steht. */
 export function buildingClearance(a: BuildingKind, b: BuildingKind): number | undefined {

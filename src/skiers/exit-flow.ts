@@ -1,11 +1,11 @@
-// Ausstieg an der Bergstation, reine Funktionen ohne Three.js.
+// Ausstieg an der Bergstation (Paket Q5 Abschnitt F), reine Funktionen ohne Three.js.
 // Nur Darstellung auf der Anzeigeuhr: Ein Fahrzeug der Bergfahrt, das die Ausstiegslinie erreicht (`along = length −
 // LOAD_ALONG`, vor der Wendekurve), entlässt seine Fahrenden. Sie gleiten als kurze Ausstiegsfiguren (`EXIT_DURATION`
 // Anzeige-Sekunden) vom Fahrzeug in Stationskoordinaten der Bergstation erst nach rechts zur Wand, durch die Öffnung der rechten
-// Wand und über die Rampe (core/station-layout.ts `exitRampLayout`, Modell `addExitRamp` in src/resort/lift-stations.ts) ins
-// Gelände; beim Schlepplift gleiten sie ebenerdig seitlich weg. Gondelgäste sind beim Fahren unsichtbar und erscheinen erst
+// Wand und quer zur Wand geradeaus über die Rampe (core/station-layout.ts `exitRampLayout`, Modell `addExitRamp` in
+// src/resort/lift-stations.ts) ins Gelände, jede Figur auf ihrer Spur in `along`; beim Schlepplift gleiten sie ebenerdig seitlich weg. Gondelgäste sind beim Fahren unsichtbar und erscheinen erst
 // beim Ausstieg aus der Kabine. Die Simulation (src/skiers/sim.ts) kennt nichts davon.
-import { SEATS_PER_CARRIER, CABLE_OFFSET, EXIT_DRAG_GLIDE, LOAD_ALONG, STATION_SPECS, exitLaneAlong, exitLaneSide, exitRampLayout } from '../core/station-layout';
+import { SEATS_PER_CARRIER, CABLE_OFFSET, EXIT_DRAG_GLIDE, EXIT_WALL_INSET, LOAD_ALONG, STATION_SPECS, exitLaneAlong, exitRampLayout } from '../core/station-layout';
 import { pointOnPath } from '../core/geometry';
 import type { LiftType } from '../core/state';
 import { virtualFromReal, type CarrierLayout } from '../core/carrier-motion';
@@ -14,13 +14,12 @@ import { seatSide } from './boarding-flow';
 /** Dauer des Ausstiegs (Anzeige-Spielsekunden): vom Verlassen des Fahrzeugs bis zum Rampenfuß. */
 export const EXIT_DURATION = 2;
 /** Gondel: so weit (m, seitlich) von der Kabinenmitte sitzen die Figuren in zwei Reihen im Fahrzeug. */
-export const CABIN_SEAT_INSET = 0.6;
+export const CABIN_SEAT_INSET = 0.5;
 /** Gondel: Abstand der Figuren in Fahrtrichtung in der Kabine (m). */
-export const CABIN_SEAT_SPACING = 0.9;
+export const CABIN_SEAT_SPACING = 0.6;
 /** Gondel: Plätze in Fahrtrichtung nebeneinander (zwei Reihen links und rechts der Kabinenmitte). */
 const GONDOLA_EXIT_COLUMNS = SEATS_PER_CARRIER.gondola / 2;
-/** Abstand (m) der Figuren zur Wandmitte, bevor sie durch die Öffnung gehen (innen an der rechten Wand). */
-export const EXIT_WALL_INSET = 1.7;
+// Abstand der Figuren zur Wand vor der Öffnung: `EXIT_WALL_INSET` aus core/exit-ramp.ts (gemeinsame Quelle mit dem Fahrer).
 
 /** Punkt des Ausstiegsweges in Stationskoordinaten; `rise` 1 = Deckhöhe, 0 = Gelände (siehe `queueHeight`). */
 export interface ExitPoint {
@@ -73,8 +72,8 @@ export function exitPhase(elapsed: number): number {
 /**
  * Weg der Figur mit Rang `rank` (0 = rechter Platz, geht zuerst; `seat` = Platz im Fahrzeug von links nach rechts) vom
  * Fahrzeug bis zum Rampenfuß in Stationskoordinaten der Bergstation. Seilbahnen: Fahrzeug → innen an die rechte Wand →
- * durch die Öffnung aufs Podest (Spur `exitLaneSide`) → nach vorn zum Rampenanfang (Deckhöhe) → Rampenfuß (Gelände), jede
- * Figur auf ihrer eigenen Spur (`exitLaneAlong` durch die Öffnung, `exitLaneSide` auf der Rampe, ohne Kreuzen). Schlepplift: ebenerdig vom Strang seitlich weg.
+ * durch die Öffnung aufs Podest → quer zur Wand über die Rampe (Anfang auf Deckhöhe) → Rampenfuß (Gelände), jede Figur auf ihrer
+ * eigenen Spur (`exitLaneAlong`, bleibt ab der Wand konstant, die Spuren laufen parallel und kreuzen sich nicht). Schlepplift: ebenerdig vom Strang seitlich weg.
  */
 export function exitRoute(type: LiftType, rank: number, seat: number): ExitPoint[] {
   const layout = exitRampLayout(type);
@@ -95,13 +94,11 @@ export function exitRoute(type: LiftType, rank: number, seat: number): ExitPoint
           rise: 1,
         }
       : { side: seatSide(type, seat), along: layout.exitAlong, rise: 1 };
-  const side = exitLaneSide(type, rank);
   return [
     start,
-    { side: half - EXIT_WALL_INSET, along: lane, rise: 1 },
-    { side, along: lane, rise: 1 },
-    { side, along: layout.rampStartAlong, rise: 1 },
-    { side, along: layout.rampEndAlong, rise: 0 },
+    { side: Math.max(start.side, half - EXIT_WALL_INSET), along: lane, rise: 1 },
+    { side: layout.rampTopSide, along: lane, rise: 1 },
+    { side: layout.side1, along: lane, rise: 0 },
   ];
 }
 
@@ -121,7 +118,37 @@ export function exitPoseAt(route: readonly ExitPoint[], f: number): ExitPose {
   return pointOnPath(route, f, { side: 1, along: 0 });
 }
 
-/** Lage der Ausstiegsfigur mit Rang `rank` und Platz `seat` beim Anteil `tau` (0 bis 1) des Ausstiegs. */
+/**
+ * Versatz (m Weg) des Starts je Rang: der rechte Platz (Rang 0) geht zuerst, jeder weitere so viel später; die Figuren der Sessel
+ * laufen so hintereinander statt aufeinander zu. Gondel: 0, die Figuren verlassen die Kabine in zwei Reihen und die Wege kreuzen
+ * sich; jeder Versatz brächte dort Figuren übereinander (gleiches Tempo ohne Versatz hält ≥ 0,4 m).
+ */
+export const EXIT_START_STAGGER: Readonly<Record<LiftType, number>> = { drag: 0, chair4: 0.5, chair6: 0.5, chair8: 0.5, gondola: 0 };
+
+/**
+ * Lage der Ausstiegsfigur mit Rang `rank` und Platz `seat` beim Anteil `tau` (0 bis 1) des Ausstiegs. Alle Figuren einer Gruppe
+ * gleiten mit gleichem Tempo und gestaffeltem Start (`EXIT_START_STAGGER`, Sessel); `tau` = 1 ist der Moment, in dem die letzte am
+ * Rampenfuß ankommt, die früheren warten dort. (Anteile an verschieden langen Wegen ließen die Figuren je nach Rampenlänge
+ * zusammenrücken, `src/skiers/exit-flow.test.ts`.)
+ */
 export function exitFigurePose(type: LiftType, tau: number, rank: number, seat: number): ExitPose {
-  return exitPoseAt(exitRoute(type, rank, seat), tau);
+  const route = exitRoute(type, rank, seat);
+  const own = exitRouteLength(route);
+  const distance = Math.max(0, tau * groupDuration(type) - Math.max(0, rank) * EXIT_START_STAGGER[type]);
+  return exitPoseAt(route, own > 0 ? Math.min(1, distance / own) : 1);
+}
+
+const groupLengthCache = new Map<LiftType, number>();
+
+/** Weg (m) bis zur Ankunft der letzten Figur einer vollen Gruppe, Staffelung eingerechnet (zwischengespeichert). */
+function groupDuration(type: LiftType): number {
+  const cached = groupLengthCache.get(type);
+  if (cached !== undefined) return cached;
+  const seats = SEATS_PER_CARRIER[type];
+  let longest = 0;
+  for (let rank = 0; rank < seats; rank++) {
+    longest = Math.max(longest, exitRouteLength(exitRoute(type, rank, seats - 1 - rank)) + rank * EXIT_START_STAGGER[type]);
+  }
+  groupLengthCache.set(type, longest);
+  return longest;
 }

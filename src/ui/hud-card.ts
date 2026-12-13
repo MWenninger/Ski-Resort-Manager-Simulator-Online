@@ -1,5 +1,5 @@
 // Status-Karte oben links: Kontostand, Datum und Uhrzeit, Saison, Spieltempo, Kennzahlen (einklappbar), Ticketpreis und
-// die Knöpfe Bank, Bilanz und Pisten. Liest den Zustand; Aktionen gibt sie über `HudCardActions` weiter.
+// die Knöpfe Bank, Bilanz, Pisten und Fahren. Liest den Zustand; Aktionen gibt sie über `HudCardActions` weiter.
 import { formatMoney } from '../app/format';
 import { formatClock, isOpen } from '../core/day';
 import { difficultySpec } from '../core/difficulty';
@@ -35,6 +35,8 @@ export interface HudCardActions {
   setSpeed(speed: GameSpeed): void;
   changePrice(delta: number): void;
   togglePanel(panel: 'loan' | 'day' | 'pisteTypes'): void;
+  /** Fahrmodus starten (Knopf „Fahren“). */
+  startDriving(): void;
 }
 
 export interface HudCard {
@@ -110,13 +112,14 @@ export function createHudCard(game: Game, actions: HudCardActions): HudCard {
     return { speed, node };
   });
 
-  // Bank-Fenster, Tagesbilanz und Pisten (die Schuld steht nur im Bank-Fenster, UI-2)
+  // Bank-Fenster, Tagesbilanz, Pisten und Fahren (die Schuld steht nur im Bank-Fenster, UI-2)
   const bankRow = el('div', 'hud-row');
   const bankGroup = el('div', 'hud-group hud-group-fill');
   const bankButton = button('btn', 'Bank', 'Kredit aufnehmen oder tilgen', () => actions.togglePanel('loan'));
   const summaryButton = button('btn', 'Bilanz', 'Tagesbilanz', () => actions.togglePanel('day'));
   const pistesButton = button('btn', 'Pisten', 'Pisten nach Art: Anzahl, Länge, Belegung', () => actions.togglePanel('pisteTypes'));
-  bankGroup.append(bankButton, summaryButton, pistesButton);
+  const driveButton = button('btn', 'Fahren', 'Selbst Ski fahren; Escape führt zurück', () => actions.startDriving());
+  bankGroup.append(bankButton, summaryButton, pistesButton, driveButton);
   bankRow.append(bankGroup);
 
   // Reihenfolge nach Wichtigkeit: Geld, Zeit und Saison, Tempo, Kennzahlen, Ticketpreis, Knöpfe.

@@ -28,7 +28,7 @@ export const HUT_MAX_SLOPE = 0.4;
 /** Welt der Hüttenprüfung: `land` ist Pflicht (Landbesitz prüft die Funktion selbst), die übrigen Gebäudelisten dürfen fehlen. */
 type HutWorld = Pick<GameState, 'lifts' | 'pistes' | 'huts' | 'garages' | 'parking' | 'hotels'> & { land: LandState };
 
-/** Mindestabstand einer Hütte zur Garage (m): die Garage (rund 40 m lang) und die Hütte (rund 22 m) sollen sich nicht berühren. */
+/** Mindestabstand einer Hütte zur Garage (m): die Garage (22 × 9 m) und die Hütte (10 bis 18 m breit) sollen sich nicht berühren. */
 export const HUT_GARAGE_CLEARANCE = BUILDING_CLEARANCE['garage|hut'];
 
 /** Prüft und bepreist eine Hütte des Typs `type` (Standard: Berghütte) an `position`. */

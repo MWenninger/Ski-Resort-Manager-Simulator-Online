@@ -73,6 +73,13 @@ export class RigController {
     return this.groundAt(x, y, goalCamera);
   }
 
+  /** Gestell sofort setzen (Ziel und Ist, ohne Gleiten); nur für die Entwicklungs-Haken (`app/dev-hooks.ts`). */
+  jumpTo(goal: RigState): void {
+    this.goal = clampRig(this.terrain, goal);
+    this.current = { ...this.goal };
+    this.applyPose(this.current);
+  }
+
   /** Ziehen mit der Maus: Karte verschieben. */
   drag(dx: number, dy: number): void {
     this.goal = clampRig(this.terrain, dragPanRig(this.terrain, this.goal, dx, dy, this.canvas.clientHeight, this.camera.fov));

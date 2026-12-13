@@ -6,7 +6,7 @@ import { createFixtureGame, createFixtureTerrain } from '../core/testing/fixture
 import { FakeElement, installFakeDom, leftoverListeners, type FakeDom } from '../testing/fake-dom';
 import { VIEW_FACTORIES } from './modules';
 import { DisplayClock } from './display-clock';
-import { ProfileMode, ToolState, type ViewContext, type ViewFactory } from './view';
+import { CameraJump, DriveMode, ProfileMode, ToolState, type ViewContext, type ViewFactory } from './view';
 
 let dom: FakeDom;
 beforeEach(() => {
@@ -35,13 +35,15 @@ function makeContext(): { ctx: ViewContext; canvas: FakeElement; uiRoot: FakeEle
     terrain: createFixtureTerrain(),
     tools: new ToolState(),
     profile: new ProfileMode(),
+    drive: new DriveMode(),
+    cameraJump: new CameraJump(),
     display: new DisplayClock(),
   } satisfies ViewContext;
   return { ctx, canvas, uiRoot };
 }
 
 /** Ansichten, die nachweislich Zuhörer anmelden (der Test würde ein Leck dort sonst nicht sehen). */
-const LISTENING = new Set<string>(['camera', 'audio', 'hud']);
+const LISTENING = new Set<string>(['camera', 'audio', 'hud', 'rider']);
 
 describe('Listener-Abbau der Ansichten (Schein-DOM)', () => {
   const names = VIEW_FACTORIES.map((factory: ViewFactory, index) => `${index}:${factory.name}`);

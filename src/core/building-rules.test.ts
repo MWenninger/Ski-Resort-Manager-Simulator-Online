@@ -6,19 +6,19 @@ import { HOTEL_BUILDING_CLEARANCE, HOTEL_PARKING_CLEARANCE, HOTEL_PISTE_MARGIN, 
 const KINDS: readonly BuildingKind[] = ['station', 'hut', 'garage', 'hotel'];
 
 describe('Gebäudeabstände: Tabelle', () => {
-  it('hat die bisherigen Werte (Mittelpunktabstände in Metern)', () => {
+  it('hat die Werte auf echten Gebäudemaßen (Mittelpunktabstände in Metern, Maßstab Welle C1)', () => {
     expect(BUILDING_CLEARANCE).toEqual({
-      'garage|hotel': 50,
-      'garage|hut': 45,
-      'garage|station': 45,
-      'garage|garage': 70,
-      'hotel|hut': 50,
-      'hotel|station': 45,
-      'hut|hut': 50,
-      'hut|station': 32,
+      'garage|hotel': 35,
+      'garage|hut': 30,
+      'garage|station': 30,
+      'garage|garage': 36,
+      'hotel|hut': 30,
+      'hotel|station': 32,
+      'hut|hut': 28,
+      'hut|station': 28,
     });
-    expect(PARKING_CLEARANCE).toEqual({ hut: 20, garage: 45, hotel: 30 });
-    expect(PISTE_MARGIN).toEqual({ hut: 14, garage: 24, hotel: 30 });
+    expect(PARKING_CLEARANCE).toEqual({ hut: 11, garage: 20, hotel: 16 });
+    expect(PISTE_MARGIN).toEqual({ hut: 10, garage: 15, hotel: 19 });
   });
 
   it('gilt von beiden Seiten gleich und deckt alle Paare ab (außer Hotel/Hotel und Station/Station)', () => {
@@ -35,7 +35,7 @@ describe('Gebäudeabstände: Tabelle', () => {
   it('die Hotel-Konstanten lesen dieselben Tabellenwerte', () => {
     expect(HOTEL_STATION_CLEARANCE).toBe(buildingClearance('hotel', 'station'));
     expect(HOTEL_BUILDING_CLEARANCE).toBe(buildingClearance('hotel', 'hut'));
-    expect(HOTEL_BUILDING_CLEARANCE).toBe(buildingClearance('hotel', 'garage'));
+    expect(buildingClearance('hotel', 'garage')).toBeGreaterThanOrEqual(HOTEL_BUILDING_CLEARANCE);
     expect(HOTEL_PARKING_CLEARANCE).toBe(PARKING_CLEARANCE.hotel);
     expect(HOTEL_PISTE_MARGIN).toBe(PISTE_MARGIN.hotel);
   });

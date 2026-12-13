@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { STATION_SPECS, exitRampLayout, stationFloorHeight } from '../core/station-layout';
 import type { LiftType } from '../core/state';
+import { LIFT_LINE_SPECS } from '../core/geometry';
 import { createFixtureTerrain } from '../core/testing/fixture';
 import { CABLE_OFFSET } from '../core/station-layout';
 import { addExitRamp, addStation } from './lift-stations';
@@ -25,16 +26,16 @@ function triangles(builder: PartBuilder): { count: number; box: THREE.Box3; posi
 }
 
 /**
- * Zahl der Glas-Dreiecke der Seitenwände (dünne senkrechte Scheiben bei |x| > 5, 0,12 m stark, ohne Dach und Dachrand), die in Fahrtrichtung über die
+ * Zahl der Glas-Dreiecke der Seitenwände (dünne senkrechte Scheiben bei |x| > 2,5, unterhalb der Wandoberkante `maxY`, also ohne Dach und Dachrand), die in Fahrtrichtung über die
  * Mitte der Öffnung `from` bis `to` (m ab Stationsmitte) hinwegreichen, getrennt nach der Wand (Vorzeichen von x).
  */
-function wallGlassAcrossOpening(positions: Float32Array, from: number, to: number): { negative: number; positive: number } {
+function wallGlassAcrossOpening(positions: Float32Array, from: number, to: number, maxY: number): { negative: number; positive: number } {
   const mid = (from + to) / 2;
   const result = { negative: 0, positive: 0 };
   for (let i = 0; i < positions.length; i += 9) {
     const alongs = [2, 5, 8].map((k) => AXIS.z - (positions[i + k] ?? 0));
     const xs = [0, 3, 6].map((k) => positions[i + k] ?? 0);
-    const wall = Math.max(...xs) - Math.min(...xs) < 0.2 && xs.every((x) => Math.abs(x) > 5);
+    const wall = Math.max(...xs) - Math.min(...xs) < 0.2 && xs.every((x) => Math.abs(x) > 2.5) && [1, 4, 7].every((k) => (positions[i + k] ?? 0) < maxY);
     if (!wall || !(Math.min(...alongs) < mid && Math.max(...alongs) > mid)) continue;
     if ((xs[0] ?? 0) > 0) result.positive++;
     else result.negative++;
@@ -43,48 +44,68 @@ function wallGlassAcrossOpening(positions: Float32Array, from: number, to: numbe
 }
 
 describe('Ausstiegsrampe: Modell', () => {
-  it('Rampe geht vom Deck bis zum Gelände, rechts an der Wand, im Dreiecksbudget', () => {
+  it('Rampe geht vom Deck bis zum Gelände, rechts an der Wand, glatt aus wenigen Dreiecken (Schnee)', () => {
     for (const type of CABLE_TYPES) {
       const deckY = 100 + STATION_SPECS[type].deck;
       const solid = new PartBuilder();
       const built = addExitRamp(solid, type, AXIS, DIR, deckY, () => 100);
       const { count, box } = triangles(solid);
       const layout = exitRampLayout(type);
-      expect(built.segments).toBeGreaterThanOrEqual(5);
-      // Das erste Stück liegt knapp unter Deckhöhe, das letzte knapp über dem Gelände.
-      expect(built.startTopY).toBeLessThanOrEqual(deckY);
-      expect(built.startTopY).toBeGreaterThan(deckY - STATION_SPECS[type].deck / built.segments - 0.01);
-      expect(built.footTopY).toBeGreaterThanOrEqual(100);
-      expect(built.footTopY).toBeLessThan(100 + STATION_SPECS[type].deck / built.segments + 0.01);
-      expect(count).toBeGreaterThan(100);
-      expect(count).toBeLessThan(500);
-      // Seitlich (Welt-x) nur von der Wand bis zur Außenkante (parallel zur Wand, inzwischen), nie links der Wandmitte;
-      // in Fahrtrichtung (Welt −z) vom Anfang der Öffnung bis zum Rampenfuß.
+      expect(built.samples).toBeGreaterThanOrEqual(2);
+      // Die Rampe beginnt auf Deckhöhe und endet auf Schneehöhe (ebenes Gelände).
+      expect(built.startTopY).toBe(deckY);
+      expect(built.footTopY).toBeCloseTo(100, 9);
+      // Podest und Rampe (Quader und glatter Keil) ohne Stufen und ohne Geländer: wenige Dreiecke.
+      expect(count).toBeGreaterThan(20);
+      expect(count).toBeLessThan(120);
+      // Quer zur Wand (inzwischen): seitlich (Welt-x) von der Wand bis zum Rampenfuß, nie links der Wandmitte;
+      // in Fahrtrichtung (Welt −z) nur über der Öffnung, die Rampe wandert nicht nach vorn.
       expect(box.min.x).toBeGreaterThanOrEqual(layout.side0 - 0.1);
       expect(box.max.x).toBeLessThanOrEqual(layout.side1 + 0.1);
+      expect(box.max.x).toBeGreaterThanOrEqual(layout.side1 - 0.1);
       expect(box.max.z).toBeLessThanOrEqual(AXIS.z - layout.opening[0] + 0.2);
-      expect(box.min.z).toBeGreaterThanOrEqual(AXIS.z - layout.rampEndAlong - 0.2);
-      // Das Geländer steht auf der Deckhöhe nur wenig über dem Deck.
-      expect(box.max.y).toBeLessThanOrEqual(deckY + 1.2);
+      expect(box.min.z).toBeGreaterThanOrEqual(AXIS.z - layout.opening[1] - 0.2);
+      // Kein Geländer mehr: der höchste Punkt ist das Deck.
+      expect(box.max.y).toBeLessThanOrEqual(deckY + 1e-6);
+      // Neigung passend zu 0,35 m Deck: höchstens 1:6 und länger als `EXIT_RAMP_MIN_RUN`.
+      expect(layout.rampRun).toBeGreaterThanOrEqual(STATION_SPECS[type].deck * 6);
+    }
+  });
+
+  it('Schneerampe ist richtig gewickelt: die Flächen zeigen nach außen (Netto-Grundfläche = Grundfläche der Rampe)', () => {
+    for (const type of CABLE_TYPES) {
+      const deckY = 100 + STATION_SPECS[type].deck;
+      const ramp = new PartBuilder();
+      const layout = exitRampLayout(type);
+      // Nur die Rampe in einem eigenen Aufbau: Podest (geschlossener Block) zählt netto 0, der Keil ohne Boden zählt seine Grundfläche.
+      addExitRamp(ramp, type, AXIS, DIR, deckY, () => 100);
+      const { positions } = triangles(ramp);
+      let projected = 0;
+      for (let i = 0; i < positions.length; i += 9) {
+        const [ax, az, bx, bz, cx, cz] = [positions[i]!, positions[i + 2]!, positions[i + 3]!, positions[i + 5]!, positions[i + 6]!, positions[i + 8]!];
+        // Normale nach oben: y-Anteil des Kreuzprodukts (Wicklung gegen den Uhrzeigersinn von oben gesehen = +y).
+        projected += ((bz - az) * (cx - ax) - (bx - ax) * (cz - az)) / 2;
+      }
+      expect(Math.abs(projected), `${type}: Netto-Fläche`).toBeCloseTo(layout.width * layout.rampRun, 3);
     }
   });
 
   it('auf abfallendem Gelände reicht die Rampe bis auf das Gelände (Stücke mit Sockel nach unten)', () => {
     const type = 'chair6';
     const deckY = 100 + STATION_SPECS[type].deck;
-    // Fahrtrichtung −z: Das Gelände fällt in Fahrtrichtung (Rampe läuft nach vorn hinunter).
+    // Fahrtrichtung −z, rechts = +x: Das Gelände fällt nach außen (Rampe läuft quer zur Wand hinunter).
     const solid = new PartBuilder();
-    const fall = (_x: number, z: number): number => 100 + (z - AXIS.z) * 0.1;
+    const fall = (x: number, _z: number): number => 100 - x * 0.1;
     addExitRamp(solid, type, AXIS, DIR, deckY, fall);
     const { box } = triangles(solid);
     const layout = exitRampLayout(type);
-    expect(box.min.y).toBeLessThan(100 - layout.rampEndAlong * 0.1 + 0.5);
+    expect(box.min.y).toBeLessThan(100 - layout.side1 * 0.1 + 0.5);
   });
 
   it('Schlepplift hat keine Rampe', () => {
     const solid = new PartBuilder();
     const built = addExitRamp(solid, 'drag', AXIS, DIR, 100, () => 100);
-    expect(built.segments).toBe(0);
+    expect(built.samples).toBe(0);
     expect(built.startTopY).toBeNull();
     expect(exitRampLayout('drag').rampRun).toBe(0);
   });
@@ -102,14 +123,14 @@ describe('Ausstiegsrampe: Modell', () => {
       const without = build(false);
       const withExit = build(true);
       expect(withExit.solid.count).toBeGreaterThan(without.solid.count);
-      // Podest und Rampe stehen parallel zur Wand außen (inzwischen nur noch rund 4 bis 6 m statt quer bis 15 m).
+      // Podest und Rampe stehen quer zur Wand außen (inzwischen, Fuß bei `side1`).
       expect(withExit.solid.box.max.x).toBeGreaterThan(without.solid.box.max.x);
       expect(withExit.solid.box.max.x).toBeGreaterThanOrEqual(exitRampLayout(type).side1 - 0.1);
       // Die Öffnung nimmt Glas aus der rechten Wand weg: dort, wo sie liegt, steht kein Glas mehr (ohne Ausstieg schon).
       // Die Scheibe wird dafür in zwei Teile geteilt, die Zahl der Dreiecke wächst also.
       const [a0, a1] = exitRampLayout(type).opening;
-      const closed = wallGlassAcrossOpening(without.glass.positions, a0, a1);
-      const open = wallGlassAcrossOpening(withExit.glass.positions, a0, a1);
+      const closed = wallGlassAcrossOpening(without.glass.positions, a0, a1, 100 + spec.wall);
+      const open = wallGlassAcrossOpening(withExit.glass.positions, a0, a1, 100 + spec.wall);
       expect(closed.negative, `${type} ohne Ausstieg: Glas links`).toBeGreaterThan(0);
       expect(closed.positive, `${type} ohne Ausstieg: Glas rechts`).toBeGreaterThan(0);
       // Genau eine der beiden Wände verliert dort ihr Glas, die andere bleibt unverändert.
@@ -138,7 +159,8 @@ describe('Ausstiegsrampe: Modell', () => {
     resources.dispose();
   });
 
-  it('das Deck der Gondelstation liegt über 5 m', () => {
-    expect(stationFloorHeight('gondola')).toBeGreaterThan(5);
+  it('das Deck der Gondelstation liegt auf Höhe des Kabinenbodens (Seil in der Station 3,65 m − 3,3 m, Station am Boden inzwischen)', () => {
+    expect(stationFloorHeight('gondola')).toBeCloseTo(LIFT_LINE_SPECS.gondola.stationHeight - LIFT_LINE_SPECS.gondola.riderOffset, 9);
+    expect(stationFloorHeight('gondola')).toBeCloseTo(0.35, 9);
   });
 });

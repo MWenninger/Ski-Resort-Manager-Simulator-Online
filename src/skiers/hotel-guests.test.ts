@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { CLOSE_SECONDS, DAY_SECONDS, OPEN_SECONDS } from '../core/day';
 import type { GameEvent } from '../core/events';
 import { Game } from '../core/game';
-import { ensureHotels, HOTEL_NIGHT_PRICE, hotelDoor, lodgedGuestCount } from '../core/hotel';
+import { ensureHotels, HOTEL_DEPTH, HOTEL_DOOR_OFFSET, HOTEL_NIGHT_PRICE, hotelDoor, lodgedGuestCount } from '../core/hotel';
 import { createParking, GUESTS_PER_CAR, PARKING_FEE, parkingGuestCount } from '../core/parking';
 import type { Guest, Hotel } from '../core/state';
 import { createFixtureGame, createFixtureState, createFixtureTerrain } from '../core/testing/fixture';
@@ -54,9 +54,11 @@ describe('Hotelgäste: Ankunft', () => {
     for (const guest of game.state.guests) {
       const hotel = hotels.find((h) => h.id === guest.hotelId) as Hotel;
       const start = guest.activity.kind === 'walking' ? (guest.activity.from ?? guest.position) : guest.position;
-      // Front zeigt nach +x: mindestens 13 m und höchstens 19 m vor der Mitte (Grundriss 20 m tief), seitlich höchstens 8 m
-      expect(start.x - hotel.position.x).toBeGreaterThanOrEqual(12.9);
-      expect(start.x - hotel.position.x).toBeLessThanOrEqual(19.1);
+      // Front zeigt nach +x: um die Tür (`HOTEL_DEPTH / 2 + HOTEL_DOOR_OFFSET` vor der Mitte) höchstens 3 m davor/dahinter, also vor dem Gebäude; seitlich höchstens 8 m
+      const front = HOTEL_DEPTH / 2 + HOTEL_DOOR_OFFSET;
+      expect(start.x - hotel.position.x).toBeGreaterThanOrEqual(front - 3.1);
+      expect(start.x - hotel.position.x).toBeGreaterThan(HOTEL_DEPTH / 2);
+      expect(start.x - hotel.position.x).toBeLessThanOrEqual(front + 3.1);
       expect(Math.abs(start.z - hotel.position.z)).toBeLessThanOrEqual(8.1);
     }
   });

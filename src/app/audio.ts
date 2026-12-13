@@ -1,16 +1,18 @@
-// Klang der Sitzung: Web Audio; die Einzeltöne sind synthetisch, nur das Lift- und Seilgeräusch ist eine optionale Aufnahme.
+// Klang der Sitzung: Web Audio; die Einzeltöne und das Schneegeräusch beim Fahren (gefiltertes Rauschen nach Tempo und Untergrund, snowMix) sind synthetisch, nur das Lift- und Seilgeräusch ist eine optionale Aufnahme.
 // Das Lift- und Seilgeräusch ist eine echte Aufnahme (public/audio/lift-loop.ogg; die Datei liegt nicht im Repository, ohne sie bleibt es still) als Dauerschleife und wird nach Spielzustand und Kamera gemischt (src/app/audio-mix.ts);
 // Bau-, Abriss- und Tagesende-Geräusche (der Klick steht in click-sound.ts und gilt überall) sind kurze Einzeltöne auf Ereignisse.
 // Ton startet erst nach der ersten Eingabe (Autoplay-Regel der Browser). Lautstärke und Stummschaltung kommen aus den
 // Einstellungen (settings.ts, Fenster in src/ui/settings-panel.ts). Liest nur den Zustand, schreibt nie hinein.
 import { Rng, type RngHolder } from '../core/rng';
 import type { ViewFactory } from './view';
-import { liftLevel } from './audio-mix';
+import { liftLevel, snowMix, windMix, SNOW_SILENCE, WIND_SILENCE, type SnowLayer, type WindMixResult } from './audio-mix';
 import { getSettings, onSettingsChange } from './settings';
 
 /** So schnell folgt das Liftgeräusch dem Ziel (Zeitkonstante in Sekunden). */
 const MIX_SMOOTHING = 0.4;
 /** Echte Liftaufnahme (Schleife). Liegt sie unter public/audio/, wird sie abgespielt; sonst gibt es kein Liftgeräusch. */
+/** So schnell folgt das Schneegeräusch den Messwerten des Fahrers (Zeitkonstante in Sekunden). */
+const SNOW_SMOOTHING = 0.15;
 const LIFT_SAMPLE = `${import.meta.env.BASE_URL}audio/lift-loop.ogg`;
 
 /** Zwei Sekunden Rauschen (Seed-Zufall, nie Math.random), nahtlos als Schleife. */
@@ -24,11 +26,20 @@ function noiseBuffer(audio: AudioContext, seed: number): AudioBuffer {
   return buffer;
 }
 
+interface SnowChannel {
+  readonly filter: BiquadFilterNode;
+  readonly gain: GainNode;
+}
+
 class Engine {
   readonly audio: AudioContext;
   private readonly master: GainNode;
   private readonly liftGain: GainNode;
   private readonly noise: AudioBuffer;
+  private readonly snowBase: SnowChannel;
+  private readonly snowScratch: SnowChannel;
+  private readonly windChannel: SnowChannel;
+  private readonly edgeChannel: SnowChannel;
   private readonly nodes: AudioNode[] = [];
 
   constructor(seed: number, volume: number) {
@@ -42,6 +53,54 @@ class Engine {
     // Lift und Seil: echte Aufnahme als Schleife, falls vorhanden (siehe LIFT_SAMPLE); sonst bleibt der Lift still.
     this.liftGain = this.layer();
     void this.loadLift();
+
+    // Schneegeräusch beim Fahren: zwei Rauschschichten (Zischen, Kratzen) mit je eigenem Band, still bis der Fahrmodus sie öffnet.
+    this.snowBase = this.snowChannel(noiseBuffer(audio, seed ^ 0x5a0f));
+    this.snowScratch = this.snowChannel(noiseBuffer(audio, seed ^ 0xc4a7));
+    // Wind und Kantengeräusch mit dem Tempo (windMix).
+    this.windChannel = this.snowChannel(noiseBuffer(audio, seed ^ 0x71d3));
+    this.edgeChannel = this.snowChannel(noiseBuffer(audio, seed ^ 0xe9b1));
+  }
+
+  /** Dauerrauschen durch ein Bandfilter und einen Lautstärkeregler (Gain 0 = still). */
+  private snowChannel(buffer: AudioBuffer): SnowChannel {
+    const audio = this.audio;
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'bandpass';
+    const gain = this.layer();
+    source.connect(filter).connect(gain);
+    source.start();
+    this.nodes.push(source, filter);
+    return { filter, gain };
+  }
+
+  /** Setzt die Zielwerte des Schneegeräuschs, weich geglättet. */
+  setSnow(mix: { readonly base: SnowLayer; readonly scratch: SnowLayer }): void {
+    const now = this.audio.currentTime;
+    for (const [channel, layer] of [
+      [this.snowBase, mix.base],
+      [this.snowScratch, mix.scratch],
+    ] as const) {
+      channel.gain.gain.setTargetAtTime(layer.gain, now, SNOW_SMOOTHING);
+      channel.filter.frequency.setTargetAtTime(layer.frequency, now, SNOW_SMOOTHING);
+      channel.filter.Q.setTargetAtTime(layer.q, now, SNOW_SMOOTHING);
+    }
+  }
+
+  /** Setzt die Zielwerte von Wind und Kantengeräusch, weich geglättet. */
+  setWind(mix: WindMixResult): void {
+    const now = this.audio.currentTime;
+    for (const [channel, layer] of [
+      [this.windChannel, mix.wind],
+      [this.edgeChannel, mix.edge],
+    ] as const) {
+      channel.gain.gain.setTargetAtTime(layer.gain, now, SNOW_SMOOTHING);
+      channel.filter.frequency.setTargetAtTime(layer.frequency, now, SNOW_SMOOTHING);
+      channel.filter.Q.setTargetAtTime(layer.q, now, SNOW_SMOOTHING);
+    }
   }
 
   /** Lädt die Liftaufnahme (kurze Schleife) und lässt sie in Dauerschleife laufen; fehlt die Datei, passiert nichts. */
@@ -145,7 +204,7 @@ class Engine {
 }
 
 export const createAudioView: ViewFactory = (ctx) => {
-  const { game, terrain, camera } = ctx;
+  const { game, terrain, camera, drive } = ctx;
   let engine: Engine | null = null;
   const offSettings = onSettingsChange((settings) => engine?.setVolume(settings.volume, settings.muted));
 
@@ -209,6 +268,8 @@ export const createAudioView: ViewFactory = (ctx) => {
           if (nearest === null || d < nearest) nearest = d;
         }
       }
+      engine.setSnow(drive.active ? snowMix(drive.telemetry, true) : SNOW_SILENCE);
+      engine.setWind(drive.active ? windMix(drive.telemetry, true) : WIND_SILENCE);
       engine.setMix(liftLevel({ lifts: state.lifts.length, nearestLift: nearest, speed: state.speed }));
     },
     dispose() {
