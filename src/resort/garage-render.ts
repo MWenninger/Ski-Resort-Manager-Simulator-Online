@@ -3,13 +3,14 @@
 // jede Raupe steht vor ihrem Tor, das dann offen ist. Nachts läuft die Spielzeit nicht (Nachtsprung), daher gibt es keine
 // Fahrt. Liest nur, schreibt nie in den Zustand. Front zeigt nach +z.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GARAGE_BAYS, GARAGE_DEPTH, GARAGE_PIER, GARAGE_SCALE, GARAGE_WIDTH, garageBayWidth } from '../core/building-dims';
 import type { Garage } from '../core/state';
 import type { Terrain } from '../core/terrain';
 import { PartBuilder } from '../render/parts-render';
 import { BUILDING_COLORS, vec as v } from '../render/building-kit';
 import { buildingRadius } from './building-lod';
-import { buildFarShell, createBuildingLod } from './building-far-render';
+import { buildFarShell, createBuildingLod, FarBatch } from './building-far-render';
 import { createGlassMaterial, createSurfaceMaterial } from '../render/surface-material';
 
 /** Grundmaße der Garage in Metern (Breite, Tiefe, Tore und Pfeiler stehen in `core/building-dims.ts`, auch für die Hindernisse des Fahrmodus). */
@@ -43,8 +44,8 @@ const COLOR = {
   light: 0xffb020,
 };
 
-/** Mitte des Stellplatzes `i` (x-Richtung). */
-const bayX = (i: number): number => -WIDTH / 2 + PIER + BAY_WIDTH / 2 + i * (BAY_WIDTH + PIER);
+/** Mitte des Stellplatzes `i` (x-Richtung); nach ihr werden Tore und Raupen in `update` gesetzt. */
+export const garageBayX = (i: number): number => -WIDTH / 2 + PIER + BAY_WIDTH / 2 + i * (BAY_WIDTH + PIER);
 
 export interface GarageResources {
   readonly hall: THREE.BufferGeometry;
@@ -58,6 +59,8 @@ export interface GarageResources {
   readonly catGlass: THREE.BufferGeometry;
   readonly solidMaterial: THREE.MeshLambertMaterial;
   readonly glassMaterial: THREE.MeshLambertMaterial;
+  /** Sammelmesh aller fernen Garagen (ein Zeichenaufruf); die Ansicht hängt `farBatch.mesh` in die Szene und ruft `farBatch.flush()` je Bild. */
+  readonly farBatch: FarBatch;
   dispose(): void;
 }
 
@@ -177,7 +180,9 @@ export function createGarageResources(): GarageResources {
   const far = buildGarageFar();
   const solidMaterial = createSurfaceMaterial({ vertexColors: true });
   const glassMaterial = createGlassMaterial(0.55);
+  const farBatch = new FarBatch('garage-far-batch', solidMaterial);
   return {
+    farBatch,
     hall: hall.solid,
     hallGlass: hall.glass,
     doorClosed: door.solid,
@@ -190,6 +195,7 @@ export function createGarageResources(): GarageResources {
     glassMaterial,
     dispose() {
       for (const g of [hall.solid, hall.glass, door.solid, door.glass, doorOpen, cat.solid, cat.glass, far]) g.dispose();
+      farBatch.dispose();
       solidMaterial.dispose();
       glassMaterial.dispose();
     },
@@ -211,22 +217,42 @@ function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, order = 
   return m;
 }
 
+/** Verschiebt Kopien der Geometrien an ihre Stelle und fügt sie zu einer zusammen (null ohne Teile). */
+function mergeAt(parts: readonly { readonly geometry: THREE.BufferGeometry; readonly x: number; readonly y: number; readonly z: number }[]): THREE.BufferGeometry | null {
+  if (parts.length === 0) return null;
+  const moved = parts.map((part) => part.geometry.clone().translate(part.x, part.y, part.z));
+  const merged = mergeGeometries(moved, false);
+  for (const geometry of moved) geometry.dispose();
+  return merged;
+}
+
 export function createGarageVisual(garage: Garage, terrain: Terrain, resources: GarageResources): GarageVisual {
   const group = new THREE.Group();
   group.name = `garage-${garage.id}`;
   group.add(mesh(resources.hall, resources.solidMaterial));
-  group.add(mesh(resources.hallGlass, resources.glassMaterial, 1));
+  const hallGlass = mesh(resources.hallGlass, resources.glassMaterial, 1);
+  // Glasscheiben werfen keinen Schatten (G0: spart im Schattenlauf einen Aufruf je Garage, die Wand wirft ihn ohnehin).
+  hallGlass.userData.noShadow = true;
+  group.add(hallGlass);
   const baseY = terrain.heightAt(garage.position.x, garage.position.z);
   group.position.set(garage.position.x, baseY, garage.position.z);
   group.scale.setScalar(GARAGE_SCALE);
   const yaw = garage.rotation ?? 0;
   group.rotation.y = yaw;
-  const lod = createBuildingLod(group, resources.solidMaterial, buildingRadius(WIDTH + 2, DEPTH + 8, WALL_HEIGHT), WALL_HEIGHT / 2, resources.far);
+  const lod = createBuildingLod(group, resources.farBatch, buildingRadius(WIDTH + 2, DEPTH + 8, WALL_HEIGHT), WALL_HEIGHT / 2, resources.far);
   const [cosYaw, sinYaw] = [Math.cos(yaw), Math.sin(yaw)];
 
   // Tore und Raupen je Stellplatz: belegte Plätze haben ein offenes Tor und die Raupe davor.
+  // Alle Tore und Raupen einer Garage sind je ein Mesh für Festes und eines für Glas (G0: bis zu 20 Teile weniger je Garage, im Bild
+  // und im Schattenlauf); beim Wechsel der Raupenzahl werden beide neu zusammengesetzt.
   const bays = new THREE.Group();
   group.add(bays);
+  let bayGeometries: THREE.BufferGeometry[] = [];
+  const clearBays = (): void => {
+    bays.clear();
+    for (const geometry of bayGeometries) geometry.dispose();
+    bayGeometries = [];
+  };
   let shown = -1;
   return {
     group,
@@ -234,33 +260,41 @@ export function createGarageVisual(garage: Garage, terrain: Terrain, resources: 
     update(current) {
       if (current.cats === shown) return;
       shown = current.cats;
-      bays.clear();
+      clearBays();
+      const solids: { geometry: THREE.BufferGeometry; x: number; y: number; z: number }[] = [];
+      const glasses: { geometry: THREE.BufferGeometry; x: number; y: number; z: number }[] = [];
       for (let i = 0; i < BAYS; i++) {
-        const x = bayX(i);
+        const x = garageBayX(i);
         const occupied = i < current.cats;
-        const solid = mesh(occupied ? resources.doorOpen : resources.doorClosed, resources.solidMaterial);
-        solid.position.x = x;
-        bays.add(solid);
+        solids.push({ geometry: occupied ? resources.doorOpen : resources.doorClosed, x, y: 0, z: 0 });
         if (!occupied) {
-          const glass = mesh(resources.doorClosedGlass, resources.glassMaterial, 1);
-          glass.position.x = x;
-          bays.add(glass);
+          glasses.push({ geometry: resources.doorClosedGlass, x, y: 0, z: 0 });
           continue;
         }
         const z = CAT_FRONT;
         const wx = garage.position.x + (x * cosYaw + z * sinYaw) * GARAGE_SCALE;
         const wz = garage.position.z + (-x * sinYaw + z * cosYaw) * GARAGE_SCALE;
         const y = (terrain.heightAt(wx, wz) - baseY) / GARAGE_SCALE;
-        const body = mesh(resources.cat, resources.solidMaterial);
-        const windows = mesh(resources.catGlass, resources.glassMaterial, 1);
-        for (const part of [body, windows]) {
-          part.position.set(x, y, z);
-          bays.add(part);
-        }
+        solids.push({ geometry: resources.cat, x, y, z });
+        glasses.push({ geometry: resources.catGlass, x, y, z });
+      }
+      const solid = mergeAt(solids);
+      const glass = mergeAt(glasses);
+      for (const [geometry, material, order] of [[solid, resources.solidMaterial, 0], [glass, resources.glassMaterial, 1]] as const) {
+        if (!geometry) continue;
+        bayGeometries.push(geometry);
+        const part = mesh(geometry, material, order);
+        part.name = order === 0 ? 'garage-bays-solid' : 'garage-bays-glass';
+        // Wie `markShadows` in `resort/view.ts` (die Teile entstehen nach dem ersten Markieren): Festes wirft Schatten, Glas nicht.
+        part.castShadow = order === 0;
+        part.receiveShadow = true;
+        if (order === 1) part.userData.noShadow = true;
+        bays.add(part);
       }
     },
     dispose() {
-      bays.clear();
+      lod.dispose();
+      clearBays();
       group.removeFromParent();
     },
   };

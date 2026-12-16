@@ -1,12 +1,15 @@
 // Schneefall des Fahrmodus (Zeichendatei): Flocken als `THREE.Points` in einer Box um die Kamera, ein Zeichenaufruf.
 // Die Bewegung rechnet der Vertex-Shader (Fall, Wind, Pendeln, Umbruch an den Boxrändern aus einer Zeit-Uniform und der
 // `cameraPosition`, siehe `snowfall-math.ts`); die CPU setzt je Bild nur die Zeit und die Zahl der gezeichneten Flocken. Dichte je
-// Stufe aus `snowfallCountFor(…)` (Stufentabelle oder Schalter im Einstellungsfenster) (niedrig 0 = aus, mittel 600, hoch 1500). Dauerhaft leichter Schneefall, kein Wetter.
+// Stufe aus `snowfallCountFor(…)` (Stufentabelle oder Schalter im Einstellungsfenster) (niedrig 0 = aus, mittel 600, hoch 1500) ist der
+// Höchstwert; inzwischen nimmt das Wetter des Tags davon einen Anteil (`snowfallFlakes`: sonnig keine Flocken, bewölkt ein Viertel,
+// Schneefall alle; mit „Wetter: immer sonnig“ also keine).
 // Material: `PointsMaterial` mit eigenem Shader-Haken, danach `installAtmosphere` (Dunst und Nebel wie überall).
 // Reine Darstellung; die Zeit läuft aus der Anzeigezeit (`frameSeconds`), nie aus einer Uhr.
 import * as THREE from 'three';
 import { getSettings, snowfallCountFor, type Quality } from '../app/settings';
 import { installAtmosphere } from '../render/atmosphere';
+import { currentWeather } from '../render/weather';
 import {
   advanceSnowfallTime,
   fillSnowfallSeeds,
@@ -20,6 +23,7 @@ import {
   SNOWFALL_VERTEX_CLAMP,
   SNOWFALL_VERTEX_DECLARATIONS,
   SNOWFALL_VERTEX_SIZE,
+  snowfallFlakes,
 } from './snowfall-math';
 import { softDiscPixels } from './spray-math';
 
@@ -92,7 +96,7 @@ export function createSnowfall(scene: THREE.Scene, getQuality: () => Quality): S
   let count = 0;
 
   function apply(quality: Quality): void {
-    count = Math.min(snowfallCountFor(quality, getSettings().snowfall), SNOWFALL_MAX_COUNT);
+    count = snowfallFlakes(snowfallCountFor(quality, getSettings().snowfall), currentWeather().snowfall);
     geometry.setDrawRange(0, count);
     points.visible = wanted && count > 0;
   }

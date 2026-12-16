@@ -19,6 +19,8 @@ import {
   createChase,
   decayShake,
   dragChase,
+  firstPersonNeckForward,
+  firstPersonPitch,
   firstPersonViewAngle,
   fovFor,
   horizontalFov,
@@ -48,11 +50,15 @@ import { createObstacleSource, type ObstacleRegion, type ObstacleSource } from '
 import { createRider, fallRider, riderSpeed, standUp, type RiderState } from './physics';
 import { RecoveryTracker } from './recovery';
 import { createRiderFigure, RIDER_FIGURE_SCALE } from './rider-render';
+import { FP_EYE_LOCAL } from './rider-dims';
 import { lensStrength } from '../render/lens-model';
 import { isPowder, sinkDepth } from './snow';
 import { createSnowfall } from './snowfall-render';
 import { createRoadMask } from './snow-cover';
 import { createSpray } from './spray-render';
+import { createBreath } from './breath-render';
+import { isBreathing } from './breath-math';
+import { createDragTrack } from './drag-track-render';
 import { pickStart, type StartPoint } from './start';
 import { groundNormal, groundSlope, type RiderEnv, type Vec3 } from './surface';
 import { createTrail } from './trail-render';
@@ -61,15 +67,12 @@ import { MAX_FRAME_DT } from './tuning';
 /** Naheklippebene der Kamera im Fahrmodus (m); die Bau-Kamera hat einen größeren Wert. Ich-Sicht näher (Hände in der Hocke). */
 const DRIVE_CAMERA_NEAR = 0.25;
 const FP_CAMERA_NEAR = 0.15;
-/**
- * Augenpunkt der Ich-Sicht im Kopfknochen (Entwurfsmaß, Kopfmitte bei y 0,14, Brille bei 0,165): auf Augenhöhe an der Stirn. Der
- * Kopf selbst ist in der Ich-Sicht ausgeblendet (Knochen auf Größe ~0), Rumpf, Arme, Stöcke und Ski bleiben sichtbar.
- */
-const FP_EYE_LOCAL = { x: 0, y: 0.155, z: 0.09 } as const;
 /** Größe des Kopfknochens in der Ich-Sicht (Kopf, Helm, Brille fallen in einen Punkt; 0 vermeidet eine entartete Matrix). */
 const FP_HEAD_SCALE = 1e-4;
 
 const UP: Vec3 = { x: 0, y: 1, z: 0 };
+/** Mund im Koordinatensystem des Kopfknochens (Figurmaße; der Kopf sitzt bei `HEAD_Y`, das Auge bei `FP_EYE_LOCAL`). */
+const BREATH_MOUTH = { y: FP_EYE_LOCAL.y - 0.08, z: FP_EYE_LOCAL.z + 0.06 } as const;
 
 function isTextTarget(target: EventTarget | null): boolean {
   if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
@@ -112,6 +115,16 @@ export const createRiderView: ViewFactory = (ctx) => {
   trail.setVisible(false);
   const spray = createSpray(scene, () => quality, road);
   spray.setVisible(false);
+  // Atemhauch im Stand und Schlepplift-Spur (nur im Fahrmodus sichtbar).
+  const breath = createBreath(scene, () => quality);
+  breath.setVisible(false);
+  const dragTrack = createDragTrack(scene, {
+    lifts: () => game.state.lifts,
+    terrainRevision: () => terrain.revision,
+    ground: groundBase,
+    onGroundChange: (listener) => drive.onGroundChange(listener),
+    quality: () => quality,
+  });
   // Schneefall um die Kamera: nur solange der Fahrmodus läuft (`update` blendet ihn sonst aus), auch in der Liftfahrt.
   const snowfall = createSnowfall(scene, () => quality);
   snowfall.setVisible(false);
@@ -130,7 +143,7 @@ export const createRiderView: ViewFactory = (ctx) => {
   const offTerrain = game.events.on('terrainChanged', (event) => {
     if (source) pendingRegions.push(event.bounds);
   });
-  const refreshObstacles = (force: boolean): void => {
+  const refreshObstacles = (force: boolean, at?: { x: number; z: number }): void => {
     if (!source) {
       source = createObstacleSource(terrain, game.state.seed, field);
       regionsRevision = terrain.revision;
@@ -147,9 +160,12 @@ export const createRiderView: ViewFactory = (ctx) => {
     // Geparkte Autos gelten nur, solange sie stehen (wie die Darstellung); eine Zahl je Bild, kein Neuaufbau.
     source.syncParked(game.state);
     const key = `${game.commandRevision}/${terrain.revision}`;
-    if (!force && key === obstacleKey) return;
-    obstacleKey = key;
-    source.refresh(game.state);
+    if (force || key !== obstacleKey) {
+      obstacleKey = key;
+      source.refresh(game.state);
+    }
+    // Felsbrocken nur um den Fahrer (neu erst beim Zellenwechsel, siehe `syncRocks`).
+    if (at) source.syncRocks(game.state, at.x, at.z);
   };
 
   // --- Zustand des Fahrmodus ---
@@ -180,7 +196,7 @@ export const createRiderView: ViewFactory = (ctx) => {
   let lastY = 0;
 
   // --- HUD und Karten ---
-  const hud = createRiderHud(ctx.uiRoot, { game });
+  const hud = createRiderHud(ctx.uiRoot, { game, onExit: () => { if (drive.active) drive.exit(); } });
 
   /** Fahrer an einen Punkt setzen (Start, Zurücksetzen, Absetzen nach dem Lift, Sprung); Anfangstempo in Blickrichtung. */
   const placeAt = (x: number, z: number, heading: number, vx = 0, vz = 0): void => {
@@ -204,6 +220,7 @@ export const createRiderView: ViewFactory = (ctx) => {
     figure.group.visible = true;
     trail.reset();
     spray.reset();
+    breath.reset();
   };
 
   const placeRider = (): void => {
@@ -218,6 +235,7 @@ export const createRiderView: ViewFactory = (ctx) => {
     placeAt(start.x, start.z, start.heading);
     trail.setVisible(true);
     spray.setVisible(true);
+    breath.setVisible(true);
   };
 
   /** Beendet eine laufende Liftfahrt ohne den Fahrer zu setzen: Zeitraffer aus, Spur und Staub wieder sichtbar. */
@@ -229,6 +247,7 @@ export const createRiderView: ViewFactory = (ctx) => {
     trail.reset();
     trail.setVisible(true);
     spray.setVisible(true);
+    breath.setVisible(true);
   };
 
   /** Springt an einen Punkt (R); eine laufende Liftfahrt wird abgebrochen. */
@@ -285,6 +304,7 @@ export const createRiderView: ViewFactory = (ctx) => {
     trail.reset();
     trail.setVisible(false);
     spray.setVisible(false);
+    breath.setVisible(false);
     if (saved) {
       camera.fov = saved.fov;
       camera.near = saved.near;
@@ -343,6 +363,7 @@ export const createRiderView: ViewFactory = (ctx) => {
     trail.reset();
     trail.setVisible(false);
     spray.setVisible(false);
+    breath.setVisible(false);
     if (offer.closingSoon) hud.toast('Lift schließt gleich');
   };
 
@@ -544,7 +565,7 @@ export const createRiderView: ViewFactory = (ctx) => {
       hud.setPrompt(null);
       return;
     }
-    refreshObstacles(false);
+    refreshObstacles(false, state);
     const strength = stepWorld(state, dt);
     if (strength > 0) shake = Math.max(shake, shakeAmplitudeFor(strength));
     // Harter Aufprall auf ein Hindernis wirft den Fahrer um (Aufstehen übernimmt die Physik).
@@ -565,6 +586,8 @@ export const createRiderView: ViewFactory = (ctx) => {
   };
 
   const lookTarget = new THREE.Vector3();
+  const mouth = new THREE.Vector3();
+  const mouthAhead = new THREE.Vector3();
   const eyePoint = new THREE.Vector3();
   const headQuat = new THREE.Quaternion();
   const eyeLocal = new THREE.Vector3();
@@ -573,8 +596,10 @@ export const createRiderView: ViewFactory = (ctx) => {
     update(frameSeconds) {
       if (!drive.active || !rider || !chase) {
         snowfall.setVisible(false);
+        dragTrack.update(false);
         return;
       }
+      dragTrack.update(true);
       const dt = clamp(Number.isFinite(frameSeconds) ? frameSeconds : 0, 0, MAX_FRAME_DT);
       clockTime += dt;
       if (ctx.modalOpen()) held.clear();
@@ -605,6 +630,10 @@ export const createRiderView: ViewFactory = (ctx) => {
         head.getWorldQuaternion(headQuat);
         eyeLocal.set(FP_EYE_LOCAL.x, FP_EYE_LOCAL.y, FP_EYE_LOCAL.z).multiplyScalar(RIDER_FIGURE_SCALE).applyQuaternion(headQuat);
         eyePoint.add(eyeLocal);
+        // Beim Blick nach unten senkt sich der Kopf: das Auge wandert vor die Brust (sonst schneidet die nahe Ebene den Rumpf auf).
+        const neck = firstPersonNeckForward(firstPersonPitch(current, riding));
+        eyePoint.x += Math.cos(state.heading) * neck;
+        eyePoint.z += Math.sin(state.heading) * neck;
         eye = { x: eyePoint.x, y: eyePoint.y, z: eyePoint.z };
       }
       const chaseTarget = { ...state, ...(riding ? { seated: true } : {}), ...(eye ? { eye } : {}) };
@@ -658,6 +687,17 @@ export const createRiderView: ViewFactory = (ctx) => {
       snowfall.setVisible(true);
       snowfall.update(drive.paused ? 0 : dt);
 
+      // Atemhauch im Stand: Mund und Blickrichtung aus dem Kopfknochen; in der Ich-Sicht keine Wolke.
+      const breathing = isBreathing(riding ? 0 : riderSpeed(state), state.grounded, state.fallen === true, riding);
+      if (!ownEyes && (breathing || breath.particleCount() > 0)) {
+        figure.group.updateMatrixWorld(true);
+        const head = figure.bones.head;
+        head.localToWorld(mouth.set(0, BREATH_MOUTH.y, BREATH_MOUTH.z));
+        head.localToWorld(mouthAhead.set(0, BREATH_MOUTH.y, BREATH_MOUTH.z + 1));
+        mouthAhead.sub(mouth).normalize();
+        breath.update(drive.paused ? 0 : dt, breathing, true, mouth, mouthAhead);
+      } else breath.update(0, false, !ownEyes, mouth, mouthAhead);
+
       // Messwerte für Ton und Anzeigen, HUD und Karte.
       const surface: DriveSurface = riding ? 'lift' : surfaceOf(state);
       drive.setTelemetry({
@@ -701,6 +741,8 @@ export const createRiderView: ViewFactory = (ctx) => {
       if (saved) leave();
       trail.dispose();
       spray.dispose();
+      breath.dispose();
+      dragTrack.dispose();
       snowfall.dispose();
       map.dispose();
       hud.dispose();

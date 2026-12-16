@@ -216,4 +216,28 @@ describe('Abstandsvergrößerung der Figuren', () => {
     expect(patch.uniforms.uMinPointPx).toBe(uniform);
     expect(injectMinPointSize({ vertexShader: 'void main(){}', uniforms: {} }, uniform)).toBe(false);
   });
+
+  it('Kurvenlage: positive Lage neigt die Figur nach rechts der Blickrichtung, ohne Lage bleibt sie aufrecht', () => {
+    const { pool, named } = setup();
+    pool.begin(10, 0);
+    // Blick nach +z (Winkel 0): rechts davon ist −x.
+    pool.put(0, 0, 10, 0, 'beginner');
+    pool.put(0, 0, 10, 0, 'beginner', false, undefined, 0.4);
+    pool.put(0, 0, 10, Math.PI / 2, 'beginner', false, undefined, 0.4);
+    pool.end();
+    const body = named('guests-standing-body');
+    const matrix = new THREE.Matrix4();
+    const upAxis = new THREE.Vector3();
+    body.getMatrixAt(0, matrix);
+    upAxis.setFromMatrixColumn(matrix, 1).normalize();
+    expect(upAxis.x).toBeCloseTo(0, 9);
+    body.getMatrixAt(1, matrix);
+    upAxis.setFromMatrixColumn(matrix, 1).normalize();
+    expect(upAxis.x).toBeCloseTo(-Math.sin(0.4), 6);
+    expect(upAxis.y).toBeCloseTo(Math.cos(0.4), 6);
+    // Blick nach +x (Winkel π/2): rechts ist +z.
+    body.getMatrixAt(2, matrix);
+    upAxis.setFromMatrixColumn(matrix, 1).normalize();
+    expect(upAxis.z).toBeCloseTo(Math.sin(0.4), 6);
+  });
 });

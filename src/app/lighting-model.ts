@@ -69,6 +69,32 @@ export function daylightAt(f: number): Daylight {
   };
 }
 
+// --- G5: Wetter -----------------------------------------------------------------------------------------------------------------
+
+/** Himmelslicht unter geschlossener Wolkendecke: fast neutrales, leicht kühles Weiß (statt Himmelsblau). */
+export const OVERCAST_SKY_LIGHT_COLOR = 0xdde3ea;
+/** Sonne durch Wolken: entsättigt (weißlich). */
+export const OVERCAST_SUN_COLOR = 0xf2efe8;
+
+/** Licht des Wetters: Faktoren auf Sonne und Himmelslicht, `gray` 0 bis 1 Richtung bedeckt (siehe `render/weather-model.ts`). */
+export interface WeatherLight {
+  readonly sun: number;
+  readonly sky: number;
+  readonly gray: number;
+}
+
+/** Tageslicht unter dem Wetter: sonnig (1, 1, 0) gibt `light` unverändert zurück. */
+export function weatherDaylight(light: Daylight, weather: WeatherLight): Daylight {
+  const g = Math.min(1, Math.max(0, weather.gray));
+  return {
+    sunColor: lerpRgb(light.sunColor, hexToLinear(OVERCAST_SUN_COLOR), g),
+    sunIntensity: light.sunIntensity * Math.max(0, weather.sun),
+    skyColor: lerpRgb(light.skyColor, hexToLinear(OVERCAST_SKY_LIGHT_COLOR), g),
+    groundColor: light.groundColor,
+    skyIntensity: light.skyIntensity * Math.max(0, weather.sky),
+  };
+}
+
 /** Neutral-Tone-Mapping von three (`NeutralToneMapping` in tonemapping_pars_fragment), mit Belichtung. */
 export function neutralToneMap(color: Rgb, exposure: number): Rgb {
   let [r, g, b] = [color[0] * exposure, color[1] * exposure, color[2] * exposure];

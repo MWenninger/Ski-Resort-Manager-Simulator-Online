@@ -19,8 +19,9 @@ import type { Vec2 } from '../core/state';
 import { PartBuilder } from '../render/parts-render';
 import { addHallBody, type HallLevels } from './station-hall-render';
 import { hallSections, mitreWiden, type StationBend } from './station-bend';
+import { TECH_BAY_HEAD, TECH_BAY_SILL, TECH_BAY_WALL, TECH_COUNTER_DEPTH, TECH_ROOM_FLOOR, techBay, techRoomHeight } from './station-detail';
 import { addExitRamp, addQueueZone, type ExitRampTarget, type QueueZoneTarget } from './queue-zone-render';
-import { CONCRETE, ROOF_OVERHANG, stationWallMid, DOOR, FRAME, GLASS, HULL, LAMP, PANEL, STEEL, STEEL_DARK, ROLLER_HUB, WARN, at3, v } from './station-kit-render';
+import { CONCRETE, CONCRETE_LIGHT, ROOF_OVERHANG, stationWallMid, DOOR, FRAME, GLASS, HULL, LAMP, PANEL, STEEL, STEEL_DARK, ROLLER_HUB, WARN, at3, v } from './station-kit-render';
 
 /**
  * Maße der Station (aus `STATION_SPECS`, core/station-layout.ts) plus der seitliche Versatz der beiden Seilstränge
@@ -111,11 +112,25 @@ export function addStation(
     // Flachdach, Tür (2,1 × 1,0 m) und Fenstern, echte Maße (Grundriss `techRoomRect`, core/station-specs.ts: gleiche Quelle wie das Hindernis).
     const roomW = TECH_ROOM_WIDTH;
     const roomL = TECH_ROOM_LENGTH;
-    const roomH = Math.max(2.6, Math.min(2.8, rise + 0.6));
+    const roomH = techRoomHeight(rise);
     const roomX = -(half + roomW / 2);
     const roomA = techRoomAlongMid(length);
     const roomFace = -(half + roomW);
-    solid.box(p(roomX, roomA, mid(bottom, ground + roomH)), v(roomW, ground + roomH - bottom, roomL), yaw, PANEL);
+    // Talstation: der Raum ist ein Schalter mit offener Fensteröffnung (`techBay`, station-detail.ts), dahinter steht der Liftwart
+    // (`station-detail-render.ts`). Die Außenmaße bleiben genau die des Hindernisses `techRoomRect`; der Raum ist nur im Bereich der Öffnung
+    // hohl (Boden, Rückwand zur Halle, Außenwand mit Öffnung). Die übrigen Stationen behalten den geschlossenen Kasten mit Schalterfenster aus Glas.
+    const bay = queue && queue.which === 'bottom' ? techBay(queue.type) : null;
+    const roomTop = ground + roomH;
+    const roomBox = (a0: number, a1: number): void => {
+      if (a1 - a0 < 0.01) return;
+      solid.box(p(roomX, (a0 + a1) / 2, mid(bottom, roomTop)), v(roomW, roomTop - bottom, a1 - a0), yaw, PANEL);
+    };
+    if (bay) {
+      roomBox(roomA - roomL / 2, bay.along0);
+      roomBox(bay.along1, roomA + roomL / 2);
+    } else {
+      roomBox(roomA - roomL / 2, roomA + roomL / 2);
+    }
     bx(roomX - 0.05, roomA, ground + roomH + 0.06, roomW + 0.3, 0.12, roomL + 0.3, HULL);
     bx(roomX, roomA, ground + 0.1, roomW + TECH_ROOM_BASE_MARGIN, 0.2, roomL + TECH_ROOM_BASE_MARGIN, CONCRETE);
     const roomDoorH = 2.1;
@@ -125,9 +140,27 @@ export function addStation(
     bx(roomFace - 0.08, roomDoorA + 0.38, ground + 0.2 + roomDoorH * 0.48, 0.05, 0.08, 0.14, STEEL);
     // Schalterfenster neben der Tür und Fenster an der Stirnseite, jeweils mit Rahmen.
     const winY = ground + 0.2 + roomDoorH * 0.68;
-    bx(roomFace - 0.02, roomA + roomL * 0.22, winY, 0.06, 0.9, 1.1, FRAME);
-    glass.box(p(roomFace - 0.05, roomA + roomL * 0.22, winY), v(0.04, 0.8, 1.0), yaw, GLASS);
-    bx(roomFace - 0.09, roomA + roomL * 0.22, winY - 0.46, 0.2, 0.05, 1.1, STEEL);
+    if (bay) {
+      const bayW = bay.along1 - bay.along0;
+      const floorY = ground + TECH_ROOM_FLOOR;
+      // Boden und helle Rückwand zur Halle, Außenwand unter der Brüstung und über dem Sturz.
+      bx(roomX, bay.alongMid, mid(bottom, ground + 0.1), roomW, ground + 0.1 - bottom, bayW, CONCRETE);
+      bx(-(half + 0.05), bay.alongMid, mid(floorY, roomTop), 0.1, roomTop - floorY, bayW, CONCRETE_LIGHT);
+      bx(-(half + roomW - TECH_BAY_WALL / 2), bay.alongMid, floorY + TECH_BAY_SILL / 2, TECH_BAY_WALL, TECH_BAY_SILL, bayW, PANEL);
+      bx(-(half + roomW - TECH_BAY_WALL / 2), bay.alongMid, mid(floorY + TECH_BAY_HEAD, roomTop), TECH_BAY_WALL, roomTop - floorY - TECH_BAY_HEAD, bayW, PANEL);
+      // Rahmen der Öffnung, Fensterbank und Tresen mit Unterbau innen.
+      const frameSide = -(half + roomW) - 0.01;
+      for (const a of [bay.along0 + 0.04, bay.along1 - 0.04]) bx(frameSide, a, floorY + (TECH_BAY_SILL + TECH_BAY_HEAD) / 2, 0.1, TECH_BAY_HEAD - TECH_BAY_SILL, 0.08, FRAME);
+      for (const y of [TECH_BAY_SILL, TECH_BAY_HEAD]) bx(frameSide, bay.alongMid, floorY + y, 0.1, 0.08, bayW, FRAME);
+      bx(roomFace - 0.09, bay.alongMid, floorY + TECH_BAY_SILL + 0.02, 0.2, 0.05, bayW, STEEL);
+      const counterSide = -(half + roomW - TECH_BAY_WALL - TECH_COUNTER_DEPTH / 2);
+      bx(counterSide, bay.alongMid, floorY + (TECH_BAY_SILL - 0.05) / 2, TECH_COUNTER_DEPTH, TECH_BAY_SILL - 0.05, bayW - 0.1, 0x59616b);
+      bx(counterSide, bay.alongMid, floorY + TECH_BAY_SILL - 0.025, TECH_COUNTER_DEPTH, 0.05, bayW - 0.1, CONCRETE_LIGHT);
+    } else {
+      bx(roomFace - 0.02, roomA + roomL * 0.22, winY, 0.06, 0.9, 1.1, FRAME);
+      glass.box(p(roomFace - 0.05, roomA + roomL * 0.22, winY), v(0.04, 0.8, 1.0), yaw, GLASS);
+      bx(roomFace - 0.09, roomA + roomL * 0.22, winY - 0.46, 0.2, 0.05, 1.1, STEEL);
+    }
     bx(roomX, roomA + roomL / 2 + 0.02, winY, roomW * 0.5, 0.9, 0.06, FRAME);
     glass.box(p(roomX, roomA + roomL / 2 + 0.05, winY), v(roomW * 0.5 - 0.1, 0.8, 0.04), yaw, GLASS);
     // Lampe über der Tür und Hinweisschild daneben.

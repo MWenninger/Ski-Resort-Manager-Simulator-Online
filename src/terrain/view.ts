@@ -5,6 +5,7 @@ import type { ViewFactory } from '../app/view';
 import { setAtmosphereProfile } from '../render/atmosphere';
 import { createQualityMaterial, createSnowMaterial, createSurfaceMaterial } from '../render/surface-material';
 import { createBackdrop, touchesMapEdge } from './backdrop';
+import { createNearDetail, type NearDetail } from './detail-render';
 import { createForest, createForestResources } from './forest-render';
 import { createGroundMaterial, TileGrid, type Region } from './ground-render';
 import { createForestDensity } from './trees';
@@ -24,8 +25,13 @@ export const createTerrainView: ViewFactory = (ctx) => {
 
   // Boden in Kacheln: bei Terraforming (`terrainChanged`) werden nur Kacheln im Änderungsbereich neu gebaut.
   // Wechselt der Fein-Bereich, meldet das Gitter es synchron: Auflagen (Pistenband) setzen ihre Höhen im selben Bild neu.
+  // Nahes Detail (G2: Brocken, Büsche) hängt am Boden: seine Höhen folgen der gezeichneten Fläche, auch wenn das Fein-Gelände wechselt.
+  let detail: NearDetail | null = null;
   const tiles = new TileGrid(scene, terrain, createForestDensity(terrain, game.state.seed), ground.material, {
-    onSurfaceChange: (regions) => ctx.drive.groundChanged(regions),
+    onSurfaceChange: (regions) => {
+      ctx.drive.groundChanged(regions);
+      detail?.surfaceChanged();
+    },
   });
 
   // Fahrmodus: Physik und Zeichnung fahren auf derselben Fläche (feines Netz um den Fahrer, sonst das 20-m-Netz).
@@ -36,6 +42,22 @@ export const createTerrainView: ViewFactory = (ctx) => {
   let backdrop = makeBackdrop();
 
   const forest = createForest(ctx, forestResources);
+  detail = createNearDetail(ctx, (x, z) => tiles.groundHeightAt(x, z));
+  // Entwicklungsserver: Messhilfe für Paket G2 (Fahrer an eine Stelle setzen, Detail ein-/ausschalten); im Build entfällt der Block.
+  if (import.meta.env.DEV) {
+    const probe = {
+      enter: (x: number, z: number, heading: number) => {
+        ctx.drive.exit();
+        ctx.tools.set('none');
+        ctx.drive.enter({ x, z, heading });
+      },
+      parts: (parts: { rocks?: boolean; bushes?: boolean }) => detail?.setPartsVisible(parts),
+      counts: () => detail?.counts(),
+      terrain,
+      state: () => game.state,
+    };
+    (window as unknown as { __g2?: typeof probe }).__g2 = probe;
+  }
 
   // Qualitätswechsel zur Laufzeit: Boden und Kulisse bekommen das Material der neuen Stufe, das alte wird freigegeben.
   const offGroundSwap = ground.onSwap((material) => tiles.setMaterial(material));
@@ -62,6 +84,7 @@ export const createTerrainView: ViewFactory = (ctx) => {
       backdrop.setTreesVisible(treesVisible);
     }
     forest.applyRegions(regions);
+    detail?.invalidate();
   };
 
   // Höhenprofil (Taste H): Bodenfarben und Höhenlinien über den Schalter im Shader, Bäume per `visible`; nichts wird neu gebaut.
@@ -71,6 +94,7 @@ export const createTerrainView: ViewFactory = (ctx) => {
     setAtmosphereProfile(on);
     forest.setTreesVisible(!on);
     backdrop.setTreesVisible(!on);
+    detail?.setHidden(on);
   };
   applyProfile(ctx.profile.active);
   const offProfile = ctx.profile.onChange(applyProfile);
@@ -88,6 +112,7 @@ export const createTerrainView: ViewFactory = (ctx) => {
       else tiles.clearFocus();
       tiles.update();
       forest.refresh();
+      detail?.update();
     },
     dispose: () => {
       ctx.drive.setGroundHeight(null);
@@ -100,6 +125,9 @@ export const createTerrainView: ViewFactory = (ctx) => {
       backdrop.dispose();
       tiles.dispose();
       forest.dispose();
+      detail?.dispose();
+      detail = null;
+      if (import.meta.env.DEV) delete (window as unknown as { __g2?: unknown }).__g2;
       ground.dispose();
       backdropGround.dispose();
       forestResources.dispose();

@@ -62,20 +62,30 @@ describe('Garage: Modell und Rodung', () => {
     resources.dispose();
   });
 
-  it('je freiem Platz Tor und Glas (2 Teile), je belegtem offenes Tor, Raupe und Fenster (3 Teile); neu aufgebaut wird nur bei Änderung', () => {
+  it('alle Tore und Raupen sind zwei Meshes (Festes, Glas); je freiem Platz Tor und Glas, je belegtem offenes Tor, Raupe und Fenster; neu aufgebaut wird nur bei Änderung', () => {
     const resources = createGarageResources();
     const visual = createGarageVisual(garage, createFixtureTerrain(), resources);
     const bays = visual.group.children[2] as THREE.Group;
     expect(bays).toBeInstanceOf(THREE.Group);
+    const vertices = (g: THREE.BufferGeometry): number => g.getAttribute('position').count;
+    const part = (name: string): THREE.Mesh => bays.children.find((c) => c.name === name) as THREE.Mesh;
     visual.update({ ...garage, cats: 0 });
-    expect(bays.children).toHaveLength(8);
+    expect(bays.children).toHaveLength(2);
+    expect(vertices(part('garage-bays-solid').geometry)).toBe(4 * vertices(resources.doorClosed));
+    expect(vertices(part('garage-bays-glass').geometry)).toBe(4 * vertices(resources.doorClosedGlass));
     visual.update({ ...garage, cats: 2 });
-    expect(bays.children).toHaveLength(10);
+    expect(bays.children).toHaveLength(2);
+    expect(vertices(part('garage-bays-solid').geometry)).toBe(2 * vertices(resources.doorClosed) + 2 * vertices(resources.doorOpen) + 2 * vertices(resources.cat));
+    expect(vertices(part('garage-bays-glass').geometry)).toBe(2 * vertices(resources.doorClosedGlass) + 2 * vertices(resources.catGlass));
     const first = bays.children[0];
     visual.update({ ...garage, cats: 2 });
     expect(bays.children[0]).toBe(first);
     visual.update({ ...garage, cats: 4 });
-    expect(bays.children).toHaveLength(12);
+    expect(vertices(part('garage-bays-solid').geometry)).toBe(4 * vertices(resources.doorOpen) + 4 * vertices(resources.cat));
+    expect(vertices(part('garage-bays-glass').geometry)).toBe(4 * vertices(resources.catGlass));
+    // Glas wirft keinen Schatten, Festes schon.
+    expect(part('garage-bays-glass').userData.noShadow).toBe(true);
+    expect(part('garage-bays-solid').castShadow).toBe(true);
     visual.dispose();
     resources.dispose();
   });

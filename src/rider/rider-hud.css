@@ -267,3 +267,12 @@
     --rider-map-reserve: 160px;
   }
 }
+
+/* Rechts oben: Knopf zurück ins Bauen (für Tastaturen ohne Escape); als einziges Element des HUD anklickbar. */
+.rider-hud > .rider-hud-exit {
+  position: absolute;
+  z-index: var(--z-hud);
+  top: var(--sp-3);
+  right: var(--sp-3);
+  pointer-events: auto;
+}

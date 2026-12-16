@@ -25,6 +25,10 @@ import { createParkingVisual } from './parking-render';
 import { meshHeightAt } from '../terrain/mesh-grid';
 import { chooseLayer } from './piste-layers';
 import { createPisteMaterial, createPisteVisual, PISTE_LAYERS, pisteRenderOrder, type GroundHeight, type PisteVisual } from './piste-render';
+import { createPisteGearView } from './piste-gear-render';
+import { createStationDetailView } from './station-detail-render';
+import { createChimneySmoke } from './chimney-smoke-render';
+import { windowLightLevel, windowTint } from './window-light';
 import { VillageView } from './village-render';
 import { UsageLabels } from './usage-labels';
 
@@ -87,13 +91,25 @@ export const createResortView: ViewFactory = (ctx) => {
   const pisteMaterials = Array.from({ length: PISTE_LAYERS }, (_, layer) => createQualityMaterial((kind) => createPisteMaterial(kind, layer)));
   // Pisten liegen auf der GEZEICHNETEN Bodenfläche: dieselbe Höhe wie Boden-Kacheln und Fahrphysik (Fein-Bereich im Fahrmodus).
   const groundAt: GroundHeight = (x, z) => (ctx.drive.groundHeight ? ctx.drive.groundHeight(x, z) : meshHeightAt(ctx.terrain, x, z));
+  // Pistenausstattung: Stangen als Instanzen, Schilder/Wegweiser/Polster/Netze als ein Sammelnetz (zwei Zeichenaufrufe).
+  const gear = createPisteGearView(root, ctx.terrain, groundAt);
+  // Kleinteile im Nahbereich: Umlenkscheiben und Liftwart der Stationen (ein Netz je Art, drei Zeichenaufrufe) und Rauch der Kamine (einer).
+  const stationDetail = createStationDetailView(root, ctx.terrain);
+  const chimneySmoke = createChimneySmoke(root, ctx.terrain);
   const hutResources = createHutResources();
   const garageResources = createGarageResources();
   const hotelResources = createHotelResources();
+  // Sammelmeshes der fernen Gebäude: ein Zeichenaufruf je Gebäudeart statt einem je Gebäude.
+  const farBatches = [hutResources.farBatch, garageResources.farBatch, hotelResources.farBatch];
+  for (const batch of farBatches) root.add(batch.mesh);
   const village = new VillageView(root, ctx.terrain);
   const parkingVisual = createParkingVisual(root, ctx.terrain);
   const connectionLines = createPermanentConnectionLines(ctx.terrain);
-  root.add(connectionLines.object);
+  // Hülle, damit der Fahrmodus die Linien ausblenden kann, ohne ihre eigene Sichtbarkeit (leer = unsichtbar) zu überschreiben.
+  const connectionHost = new THREE.Group();
+  connectionHost.name = 'connection-host';
+  connectionHost.add(connectionLines.object);
+  root.add(connectionHost);
   /** Kennung von Liften und Pisten, zu der die Verbindungslinien zuletzt berechnet wurden. */
   let connectionKey = '';
   const rendererSize = new THREE.Vector2();
@@ -142,6 +158,7 @@ export const createResortView: ViewFactory = (ctx) => {
   // Fein-Bereich gewechselt (Fahrmodus): Bandhöhen dort im selben Bild auf die neue Bodenfläche setzen.
   const offGround = ctx.drive.onGroundChange((regions) => {
     for (const visual of pistes.values()) visual.resample(groundAt, regions);
+    gear.resample(regions);
   });
   const huts = new SyncSet<Hut, HutVisual>({
     create: (hut) => createHutVisual(hut, ctx.terrain, hutResources),
@@ -201,6 +218,9 @@ export const createResortView: ViewFactory = (ctx) => {
     }
     lifts.sync(state.lifts);
     pistes.sync(state.pistes);
+    gear.sync(state);
+    stationDetail.sync(state.lifts);
+    chimneySmoke.sync(state);
     village.update(state.parking ? villageZone(state.parking.position) : null, ctx.tools.active === 'hotel');
     if (state.parking) parkingVisual.update(state.parking, parkingGuestCount(state.guests));
     else parkingVisual.clear();
@@ -245,6 +265,8 @@ export const createResortView: ViewFactory = (ctx) => {
       syncAll();
       ctx.renderer.getSize(rendererSize);
       connectionLines.setResolution(rendererSize.x, rendererSize.y);
+      // Die Verbindungsanzeige ist eine Bauhilfe: beim Fahren lägen sonst grüne Striche quer über der Piste.
+      connectionHost.visible = ctx.drive?.active !== true;
       // Fahrzeuge laufen auf der Anzeigeuhr, nicht auf state.time: bei 1× ruhig, Pause hält sie an.
       // Sessel und Gondeln wachsen mit dem Kameraabstand wie die Gäste (um denselben Seilanker, `scale-by-distance`).
       const camera = ctx.camera as typeof ctx.camera | undefined;
@@ -262,11 +284,19 @@ export const createResortView: ViewFactory = (ctx) => {
       if (camera) {
         const { x, y, z } = camera.position;
         parkingVisual.setViewpoint(x, y, z);
+        gear.update(x, y, z);
+        stationDetail.update(ctx.display.time, x, y, z);
+        chimneySmoke.update(ctx.display.time, x, y, z);
         // Fernstufe der Gebäude: ein Abstand und ein Vergleich je Gebäude.
         for (const visual of huts.values()) visual.setViewpoint(x, y, z);
         for (const visual of garages.values()) visual.setViewpoint(x, y, z);
         for (const visual of hotels.values()) visual.setViewpoint(x, y, z);
       }
+      // Licht in den Fenstern von Hütten und Hotels: tags gedämpft, ab 15:30 Spielzeit langsam an (`window-light.ts`).
+      const [tr, tg, tb] = windowTint(windowLightLevel(state.time));
+      hutResources.glowMaterial.color.setRGB(tr, tg, tb);
+      hotelResources.glowMaterial.color.setRGB(tr, tg, tb);
+      for (const batch of farBatches) batch.flush();
       parkingVisual.animate(ctx.display.time, ctx.game.state.economy.arrivalsPerHour);
     },
     dispose() {
@@ -274,6 +304,9 @@ export const createResortView: ViewFactory = (ctx) => {
       for (const off of offPisteSwaps) off();
       offGround();
       offTerrain();
+      gear.dispose();
+      stationDetail.dispose();
+      chimneySmoke.dispose();
       disposeAll();
       parkingVisual.dispose();
       connectionLines.dispose();

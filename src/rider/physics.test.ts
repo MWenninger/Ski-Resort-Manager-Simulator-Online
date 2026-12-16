@@ -8,6 +8,7 @@ import { smoothSteer } from './controls';
 import { carveGrip, createRider, fallRider, lateralSlip, riderSpeed, standUp, stepRider, type RiderInput, type RiderState } from './physics';
 import type { RiderEnv } from './surface';
 import {
+  CARVE_CAP_SPEED,
   CARVE_GRIP,
   EDGE_MARGIN,
   FALL_MAX_TIME,
@@ -415,8 +416,10 @@ describe('Carven, Rutschen und Sturz', () => {
     expect(edgeAt(0.2, 10)).toBeLessThan(edgeAt(0.4, 10));
     expect(edgeAt(0.2, 5)).toBeLessThan(edgeAt(0.2, 15));
     expect(edgeAt(-0.4, 10)).toBeCloseTo(-edgeAt(0.4, 10), 6);
-    expect(edgeAt(1, 25)).toBeLessThanOrEqual(Math.atan2(CARVE_GRIP, GRAVITY) + 1e-6);
-    expect(edgeAt(1, 34, true)).toBeLessThanOrEqual(Math.atan2(CARVE_GRIP * TUCK_GRIP_FACTOR, GRAVITY) + 1e-6);
+    // Über 80 km/h wächst der Kantenhalt mit dem Tempoquadrat (seit 2.5.48, Bogen bleibt wie bei 80 km/h); Bremsverlust im Lauf mindert das Tempo nur.
+    const cap = (v: number): number => Math.max(1, (v / CARVE_CAP_SPEED) ** 2);
+    expect(edgeAt(1, 25)).toBeLessThanOrEqual(Math.atan2(CARVE_GRIP * cap(25), GRAVITY) + 1e-6);
+    expect(edgeAt(1, 34, true)).toBeLessThanOrEqual(Math.atan2(CARVE_GRIP * TUCK_GRIP_FACTOR * cap(34), GRAVITY) + 1e-6);
     expect(edgeAt(0, 20)).toBeCloseTo(0, 6);
   });
 
@@ -477,7 +480,10 @@ describe('Carven, Rutschen und Sturz', () => {
     for (const tuck of [true, false]) {
       const held = moving(env, 0, -1500, DOWN, 34);
       expect(keys(held, env, 4, () => 1, tuck).fellAt, `gehalten, Hocke ${tuck}`).toBe(-1);
-      expect(lateralSlip(held)).toBeGreaterThan(0); // Überdrehen rutscht weiter
+      // Seit 2.5.48 wächst der Bogen über 80 km/h nicht weiter: nach 4 s steht man bergauf still, Rutschen deshalb nach 1 s prüfen.
+      const early = moving(env, 0, -1500, DOWN, 34);
+      keys(early, env, 1, () => 1, tuck);
+      expect(lateralSlip(early)).toBeGreaterThan(0); // Überdrehen rutscht
       for (const half of [0.4, 0.6]) {
         const r = moving(env, 0, -1500, DOWN, 34);
         expect(keys(r, env, 10, (t) => (Math.floor(t / half) % 2 === 0 ? 1 : -1), tuck).fellAt, `je ${half} s`).toBe(-1);

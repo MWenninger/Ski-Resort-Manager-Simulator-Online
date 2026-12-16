@@ -29,9 +29,18 @@ import { FlowSeeds } from './flow-seeds';
 import { countGuests, createGuestBins } from './flow-count';
 import { advanceFlows, createFlowState } from './flow-state';
 import { createStationResolver } from './queue-station';
+import { createGuestTracks } from './guest-tracks-render';
+import { GUEST_LIFE_LIMITS, NearGuests } from './guest-swing';
+import { setPisteDay } from '../resort/piste-look';
 
 /** So schnell folgt die angezeigte Position der simulierten (1/s). */
 const SMOOTHING = 12;
+/** So schnell folgt der Anzeigefaktor (Anzeigezeit je wirklicher Sekunde) seinem Messwert (1/s); er bestimmt Tempo, Kurvenlage und Staub. */
+const RATE_SMOOTHING = 8;
+/** Im Zeitraffer der Liftfahrt (Anzeigefaktor darüber) schwingen die Gäste nicht mehr und machen keine Spur: sie flögen als Blitze über den Hang. */
+const MAX_SWING_RATE = 5;
+/** Größter plausibler Anzeigefaktor (Zeitraffer im Lift); darüber ist es ein Sprung der Uhr. */
+const MAX_DISPLAY_RATE = 40;
 
 export const createSkiersView: ViewFactory = (ctx) => {
   const { scene, game, terrain, camera, renderer } = ctx;
@@ -43,9 +52,18 @@ export const createSkiersView: ViewFactory = (ctx) => {
     ranges.dot = profile.guestDotRange;
   };
   setRanges(getSettings().quality);
-  const offSettings = onSettingsChange((settings) => setRanges(settings.quality));
+  let quality = getSettings().quality;
+  const offSettings = onSettingsChange((settings) => {
+    setRanges(settings.quality);
+    quality = settings.quality;
+  });
 
   const pool = createFigurePool(scene, camera, (): FigureRanges => ranges);
+  // Nahe Gäste im Fahrmodus: Schwünge, Spur und Staub.
+  const nearGuests = new NearGuests();
+  const tracks = createGuestTracks(scene, () => quality);
+  let lastDisplayTime = ctx.display.time;
+  let displayRate = 1;
   const flows = createFlowState();
   const terrace = new TerraceSeating();
   // Feste Werte der Strom-Figuren je Schlüssel (W1L-f), einmal statt in jedem Bild gehasht.
@@ -63,6 +81,14 @@ export const createSkiersView: ViewFactory = (ctx) => {
       const state = game.state;
       const displayTime = ctx.display.time;
       const seconds = Math.max(0, frameSeconds);
+      // Tageszeit für Walzrillen und Fahrerspuren im Pisten-Shader; die Ansicht läuft in jeder Kameraart.
+      setPisteDay(state.time);
+      if (seconds > 0.001) {
+        const measured = Math.min(MAX_DISPLAY_RATE, Math.max(0, (displayTime - lastDisplayTime) / seconds));
+        displayRate += (measured - displayRate) * Math.min(1, seconds * RATE_SMOOTHING);
+      }
+      lastDisplayTime = displayTime;
+      nearGuests.begin(ctx.drive.active && displayRate <= MAX_SWING_RATE, camera.position.x, camera.position.z, displayRate, GUEST_LIFE_LIMITS[quality].guests);
 
       // 1. Zählen, 2. Ströme nachführen (beides mit Obergrenze der Figuren), dann Platz im Pool schaffen.
       stationOf.reset();
@@ -76,7 +102,7 @@ export const createSkiersView: ViewFactory = (ctx) => {
       });
 
       // 3 bis 6. Figuren setzen.
-      const ec: EmitContext = { put: pool.put, near: pool.near, seeds, state, terrain, ground, displayTime, playerSeat: ctx.drive.active ? ctx.drive.telemetry.seat : null };
+      const ec: EmitContext = { put: pool.put, near: pool.near, seeds, state, terrain, ground, displayTime, swing: nearGuests, playerSeat: ctx.drive.active ? ctx.drive.telemetry.seat : null };
       emitGuests(ec, flows, bins.flowed, hasQueueZone, Math.min(1, seconds * SMOOTHING), terrace);
       emitQueues(ec, flows);
       emitBoarding(ec, flows);
@@ -85,8 +111,10 @@ export const createSkiersView: ViewFactory = (ctx) => {
       emitPistes(ec, flows);
       emitWalkers(ec, flows);
       pool.end();
+      tracks.update(nearGuests, ground, seconds);
     },
     dispose() {
+      tracks.dispose();
       pool.dispose();
       offSettings();
       flows.shown.clear();

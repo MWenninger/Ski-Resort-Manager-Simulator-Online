@@ -99,6 +99,7 @@ export function createBuildMenu(tools: ToolState): BuildMenu {
       tools.set(tools.active === entry.id ? 'none' : entry.id),
     );
     if (key) node.append(el('kbd', 'kbd', key));
+    node.dataset.intro = `tool-${entry.id}`;
     toolbar.append(node);
     toolButtons.push({ id: entry.id, node });
   }

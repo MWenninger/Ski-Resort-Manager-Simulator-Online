@@ -103,6 +103,7 @@ export function createHudCard(game: Game, actions: HudCardActions): HudCard {
   const speedGroup = el('div', 'segmented segmented-fill');
   speedGroup.setAttribute('role', 'group');
   speedGroup.setAttribute('aria-label', 'Spieltempo');
+  speedGroup.dataset.intro = 'speed';
   const speedButtons = SPEEDS.map(({ speed, label, title, icon: iconName }) => {
     // Pause hat nur ein Symbol (aria-label = Titel), die übrigen Stufen zeigen ihre Zahl.
     const node = iconName
@@ -118,7 +119,8 @@ export function createHudCard(game: Game, actions: HudCardActions): HudCard {
   const bankButton = button('btn', 'Bank', 'Kredit aufnehmen oder tilgen', () => actions.togglePanel('loan'));
   const summaryButton = button('btn', 'Bilanz', 'Tagesbilanz', () => actions.togglePanel('day'));
   const pistesButton = button('btn', 'Pisten', 'Pisten nach Art: Anzahl, Länge, Belegung', () => actions.togglePanel('pisteTypes'));
-  const driveButton = button('btn', 'Fahren', 'Selbst Ski fahren; Escape führt zurück', () => actions.startDriving());
+  const driveButton = button('btn', 'Fahren', 'Selbst Ski fahren; „Zurück zum Bauen“ oder Escape führt zurück', () => actions.startDriving());
+  driveButton.dataset.intro = 'drive';
   bankGroup.append(bankButton, summaryButton, pistesButton, driveButton);
   bankRow.append(bankGroup);
 

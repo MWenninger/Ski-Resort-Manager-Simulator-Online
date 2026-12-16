@@ -43,3 +43,17 @@ describe('Grafikschalter', () => {
     expect([ok.shadowMode, ok.antiAlias, ok.snowfall]).toEqual(['cascade', 'fxaa', 'thin']);
   });
 });
+
+describe('Nachbearbeitung nur auf „hoch“', () => {
+  it('Umgebungsverdeckung nur mit Schalter, Glanz und Unschärfe standardmäßig an, beides nur auf „hoch“', () => {
+    const high = effectiveGraphics({ ...DEFAULT_SETTINGS, quality: 'high' });
+    expect([high.ambientOcclusion, high.bloom, high.motionBlur]).toEqual([false, true, true]);
+    expect(effectiveGraphics({ ...DEFAULT_SETTINGS, quality: 'high', ambientOcclusion: true }).ambientOcclusion).toBe(true);
+    for (const quality of ['low', 'medium'] as const) {
+      const g = effectiveGraphics({ ...DEFAULT_SETTINGS, quality, ambientOcclusion: true, bloom: true, motionBlur: true });
+      expect([g.ambientOcclusion, g.bloom, g.motionBlur]).toEqual([false, false, false]);
+    }
+    const off = effectiveGraphics({ ...DEFAULT_SETTINGS, quality: 'high', bloom: false, motionBlur: false });
+    expect([off.bloom, off.motionBlur]).toEqual([false, false]);
+  });
+});

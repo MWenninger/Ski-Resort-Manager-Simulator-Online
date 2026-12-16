@@ -37,10 +37,11 @@ describe('Dreieckszahlen der Modelle (vor und nach dem Zeichen-Bausatz gleich)',
   it('Hütten: Berghütte in drei Stufen und Gipfelrestaurant (fest, leuchtend)', () => {
     const resources = createHutResources();
     const count = (type: 'lodge' | 'summit', level: number): number[] => resources.partsFor(type, level).map((p) => triangles(p.geometry));
-    expect(count('lodge', 1)).toEqual([5292, 264]);
-    expect(count('lodge', 2)).toEqual([6720, 360]);
-    expect(count('lodge', 3)).toEqual([8148, 456]);
-    expect(count('summit', 1)).toEqual([1696, 188]);
+    // Liegestühle, Sonnenschirme und Skiständer in der nahen Stufe (Berghütte +500/+548/+596, Gipfelrestaurant +524).
+    expect(count('lodge', 1)).toEqual([5792, 264]);
+    expect(count('lodge', 2)).toEqual([7268, 360]);
+    expect(count('lodge', 3)).toEqual([8744, 456]);
+    expect(count('summit', 1)).toEqual([2220, 188]);
     resources.dispose();
   });
 
@@ -99,10 +100,11 @@ describe('Dreieckszahlen der Modelle (vor und nach dem Zeichen-Bausatz gleich)',
     // Paket Z2 (Station am Boden, Seil steigt hinter der Halle zur Anstiegsstütze) und Z4 (Schneerampen statt Treppe und
     // Betonrampe): Stationen kleiner (vorher 4er 6264, 6er 6912, 8er 7260, Gondel 12368), dafür je Abschnitt zwei Anstiegsstützen
     // und zwei Seilstücke mehr.
-    const staticTriangles: Record<LiftType, number> = { drag: 8088, chair4: 8744, chair6: 9152, chair8: 9368, gondola: 12764 };
+    const staticTriangles: Record<LiftType, number> = { drag: 8088, chair4: 8864, chair6: 9272, chair8: 9488, gondola: 12884 };
     // Version 2.5.31: ohne Gassen und Geländer der Anstell-Zone (vorher Schlepplift 3096, 4er 5444, 6er 6092, 8er 6440, Gondel 10484;
     // fest vorher 8352, 9140, 9776, 10124, 14180).
-    const stationTriangles: Record<LiftType, number> = { drag: 2832, chair4: 5048, chair6: 5468, chair8: 5684, gondola: 9068 };
+    // Talstation mit Schalteröffnung im Technikraum (hohler Bereich mit Tresen, +120 je Talstation).
+    const stationTriangles: Record<LiftType, number> = { drag: 2832, chair4: 5168, chair6: 5588, chair8: 5804, gondola: 9188 };
     const cableTriangles: Record<LiftType, number> = { drag: 640, chair4: 80, chair6: 80, chair8: 80, gondola: 160 };
     const terrain = createFixtureTerrain();
     const base = createFixtureState().lifts[0];

@@ -1,13 +1,14 @@
 // Fahrerfigur des Fahrmodus (Zeichendatei, Paket F2, neu in W4a/W4b): ein Skifahrer in der dritten Person, ~1,8 m groß.
 // Ursprung an den Füßen (Ski-Unterseite), Blick und Fahrtrichtung in +z (lokal +x ist links).
-// Modell (`rider-figure-render.ts`): runde Figur mit Helm, Brille, Jacke, Hose, Handschuhen, Schuhen, Stöcken und taillierten Ski;
-// je Stufe ein `SkinnedMesh` mit starren Gewichten auf einem gemeinsamen Skelett (nah ~4.400, mittel ~700 Dreiecke, je ein
-// Zeichenaufruf, Wechsel über `THREE.LOD`). Je Bild bewegen sich nur die 15 Knochen, keine Geometrie wird neu gebaut.
+// Modell (G-F, `rider-figure-render.ts`): Figur mit Helm, Brille, Jacke (Reißverschluss, Passe, Kragen), Hose, Handschuhen, Schuhen,
+// Stöcken und taillierten Ski; je Stufe ein `SkinnedMesh` mit starren Gewichten auf einem gemeinsamen Skelett (nah ≤ 4.400, mittel
+// ≤ 800 Dreiecke, je ein Zeichenaufruf, Wechsel über `THREE.LOD`). Je Bild bewegen sich nur die 15 Knochen, keine Geometrie wird
+// neu gebaut. Bewegung im Schwung (`pose.ts`: Hoch-Tief, Kopf in die Kurve, Innenski vor, Knie nach innen, Stockeinsatz mit Ausholen).
 // Pose: Zielwerte und Glättung in `pose.ts`; die Wurzel folgt Richtung und Längsneigung des Hangs, bleibt quer aber waagerecht
 // (der Fahrer steht im Schwerefeld). Jeder Ski liegt für sich auf der gezeichneten Fläche (`rider-ik.ts`: Proben an seinen Enden und
 // Kanten, Aufkanten um die Kante im Schnee), die Hüfte setzt sich darüber und kippt zur Kurveninnenseite, die Beine reichen per
 // Zwei-Glieder-IK zu den Knöcheln (Mangel A6: vorher rollte die Figur um die Mitte und der tiefere Ski sank bis 15 cm ein).
-// Alle Materialien kommen aus `render/surface-material.ts` und haben damit den Atmosphäre-Baustein. Reine Darstellung.
+// Ein mattes Material aus `render/surface-material.ts` (mit dem Atmosphäre-Baustein), Details in Eckpunktfarben. Reine Darstellung.
 import * as THREE from 'three';
 import { smoothToward } from '../app/display-clock';
 import { clamp, clamp01, smoothstep } from '../core/math';
@@ -23,10 +24,15 @@ import {
   createLeanAngles,
   createPlantState,
   createPose,
+  createTurnMotion,
   leanAngles,
+  plantMotion,
+  plantProgress,
   poseTargets,
   smoothPose,
+  turnMotion,
   updatePlant,
+  type PlantMotion,
   type PoseTargets,
 } from './pose';
 import {
@@ -128,6 +134,26 @@ export function pushStroke(phase: number): { upper: number; elbow: number; pole:
   return strokeInto({ upper: 0, elbow: 0, pole: 0, crunch: 0 }, phase);
 }
 
+/**
+ * Oberarm vor (rad, im Raum) und Ellbogenbeugung in Stand und Fahrt (Vorbild 2026-12-15: Arme locker seitlich, Hände etwa auf
+ * Hüfthöhe neben und leicht vor dem Körper; vorher 0,45/1,0 mit den Händen weit vorn und Stöcken quer vor den Beinen).
+ */
+const ARM_FORWARD = 0.22;
+const ELBOW_BEND = 0.6;
+/** Arme seitlich vom Körper weg (rad) in Stand und Fahrt (an der weiten Jacke vorbei) bzw. in der Hocke (Hände zusammen vor dem Gesicht). */
+const ARM_ABDUCT = 0.27;
+const ARM_ABDUCT_TUCK = 0.06;
+/** Neigung der Stöcke gegen die Senkrechte nach hinten (rad) in Stand/Fahrt und zusätzlich in der Hocke (unter den Armen). */
+const POLE_BACK = 0.95;
+const POLE_BACK_TUCK = 0.4;
+/**
+ * Stöcke an der Hand um die Längsachse des Unterarms gedreht (rad, positiv = Spitze nach außen): zusammen mit dem Abspreizen der Arme
+ * zeigen die Spitzen schräg nach hinten außen neben die Ski, nie vor den Körper. In Hocke, Sitzen und Schieben weniger.
+ */
+export const POLE_SPLAY = 0.1;
+/** Beim Stockeinsatz dreht die Hand den Stock so weit nach innen (rad), damit die Spitze nahe dem Abdruck (`pole-marks.ts`) einsticht. */
+const PLANT_SPLAY_IN = 0.35;
+
 /** Gelenkwinkel (rad) einer Pose; `abs` = absolute Neigung, damit Stöcke unabhängig von den Armen schräg nach hinten zeigen. */
 export interface JointAngles {
   /** Oberschenkel um die Querachse (negativ = Knie vor) und Unterschenkel relativ dazu (Sitzen: Vorwärtsrechnung der Beine). */
@@ -142,6 +168,8 @@ export interface JointAngles {
   upperArm: number;
   forearm: number;
   pole: number;
+  /** Stock nach außen gedreht (rad, Betrag; die Seite setzt `applyPose`). */
+  poleSplay: number;
   /** Parallelbremse bei vollem Tempo, Drehseite rechts: gemeinsame Drehung beider Ski um die Hochachse (negativ = Spitzen nach rechts); die Figur skaliert mit Seite und Tempo. */
   wedge: number;
   /** Parallelbremse: Bindungen rücken je Seite um so viel nach außen (m); die Beine kippen um `splay` (rad) nach außen. */
@@ -150,7 +178,7 @@ export interface JointAngles {
 }
 
 function createJointAngles(): JointAngles {
-  return { thigh: 0, shin: 0, hipHeight: 0, torsoLean: 0, headTilt: 0, upperArm: 0, forearm: 0, pole: 0, wedge: 0, spread: 0, splay: 0 };
+  return { thigh: 0, shin: 0, hipHeight: 0, torsoLean: 0, headTilt: 0, upperArm: 0, forearm: 0, pole: 0, poleSplay: 0, wedge: 0, spread: 0, splay: 0 };
 }
 
 const strokeScratch: Stroke = { upper: 0, elbow: 0, pole: 0, crunch: 0 };
@@ -163,10 +191,10 @@ export function jointAngles(pose: Readonly<PoseTargets>, pushPhase = 0, out: Joi
   const flex = THIGH_FLEX_STAND + (THIGH_FLEX_TUCK - THIGH_FLEX_STAND) * clamp01(pose.crouch);
   const standingHip = hipHeight(pose.crouch);
   const tuckness = clamp01(pose.lean / 1.1);
-  // Arme: von locker vor dem Körper (Stand) bis eng nach vorn (Hocke); Stöcke zeigen schräg nach hinten.
-  const upperStand = 0.25 + 0.75 * tuckness;
-  const elbowStand = 0.9 - 0.35 * tuckness;
-  const poleAbsolute = 0.8 + 0.55 * tuckness;
+  // Arme: locker seitlich, Hände auf Hüfthöhe (Stand und Fahrt), bis eng nach vorn (Hocke); Stöcke zeigen schräg nach hinten außen.
+  const upperStand = ARM_FORWARD + (1 - ARM_FORWARD) * tuckness;
+  const elbowStand = ELBOW_BEND - (ELBOW_BEND - 0.55) * tuckness;
+  const poleAbsolute = POLE_BACK + POLE_BACK_TUCK * tuckness;
   const upperBase = upperStand + (0.7 - upperStand) * sit;
   const elbowBase = elbowStand + (0.7 - elbowStand) * sit;
   const poleBase = poleAbsolute + (0.3 - poleAbsolute) * sit;
@@ -185,6 +213,7 @@ export function jointAngles(pose: Readonly<PoseTargets>, pushPhase = 0, out: Joi
   out.upperArm = -upper - torsoLean;
   out.forearm = -elbow;
   out.pole = poleAbs + upper + elbow;
+  out.poleSplay = POLE_SPLAY * (1 - tuckness) * (1 - sit) * (1 - 0.5 * push);
   out.wedge = -WEDGE_ANGLE * clamp01(pose.brake);
   out.spread = spread;
   out.splay = Math.atan2(spread, Math.max(0.2, hip - ANKLE_HEIGHT));
@@ -244,13 +273,77 @@ function makeSkinned(geometry: THREE.BufferGeometry, material: THREE.Material, s
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/**
+ * Tiefenversatz der Figur zur Kamera, als Faktor wie `polygonOffsetFactor`: stärker als jede Pistenebene (`PISTE_OFFSET_BASE` + 7 = 9)
+ * und die Spuren (10). Die Piste liegt 1 cm über dem Boden und wird mit Versatz gezeichnet; ohne diesen Zusatz deckte sie den flachen
+ * Mittelteil der Ski zu (in der Ich-Sicht sah man nur die hochgebogenen Spitzen, 2.5.47).
+ *
+ * Inzwischen nicht mehr als `polygonOffset` des Materials: der verschiebt jedes Dreieck nach seiner eigenen Tiefen-Steigung, flach
+ * gesehene innere Teile (Becken unter der Jacke, Kragen im Rumpf, Gelenkkugeln) sprangen so vor die Außenhaut und zeichneten dunkle
+ * Zacken an Saum, Rücken und Ärmeln. Jetzt rückt der Vertex-Shader die Figur entlang der Sehstrahlen um `riderDepthPull` Meter zur
+ * Kamera (das Bild bleibt gleich); die Weite entspricht dem alten Versatz der Ski: Faktor × Tiefenänderung je Bildpunkt einer Fläche
+ * mit der Bodennormale am Fahrer. Nach oben nimmt der Versatz sanft ab (`RIDER_PULL_TOP`, höchstens auf `RIDER_PULL_TOP_SHARE`; der
+ * Oberkörper steht weit über der Piste und braucht ihn nicht, so scheint die Figur nicht durch Bäume oder Stangen vor ihr): so flach,
+ * dass die Reihenfolge innerhalb der Figur erhalten bleibt (Abnahme je Meter Höhe höchstens 0,75 × Versatz / `uRiderPullTop`).
+ */
+export const RIDER_DEPTH_OFFSET = 12;
+/** Kleinster Versatz (m) und kleinster Sinus des Blickwinkels zur Fläche (begrenzt den Versatz bei streifendem Blick). */
+const RIDER_PULL_MIN = 0.005;
+const RIDER_PULL_MIN_SINE = 0.05;
+/** Höhe (Entwurfsmaß, mindestens; bei großem Versatz der Versatz selbst), über die der Versatz auf `RIDER_PULL_TOP_SHARE` abnimmt. */
+const RIDER_PULL_TOP = 1.1;
+const RIDER_PULL_TOP_SHARE = 0.25;
+
+/**
+ * Versatz (m) der Figur zur Kamera: `RIDER_DEPTH_OFFSET` × Tiefenänderung je Bildpunkt (Höhe `viewportHeight`) einer Fläche mit der
+ * Normale `normal` am Punkt `target`, gesehen von der Kamera an `eye` mit der Projektion `projectionYY` (= 1/tan(fov/2), Element [5]).
+ * Höchstens die halbe Entfernung (rein, testbar).
+ */
+export function riderDepthPull(eye: Vec3, target: Vec3, normal: Vec3, projectionYY: number, viewportHeight: number): number {
+  const dx = target.x - eye.x;
+  const dy = target.y - eye.y;
+  const dz = target.z - eye.z;
+  const distance = Math.hypot(dx, dy, dz);
+  if (!(distance > 1e-6) || !(projectionYY > 0) || !(viewportHeight > 0)) return RIDER_PULL_MIN;
+  const nLength = Math.hypot(normal.x, normal.y, normal.z) || 1;
+  const sine = Math.max(RIDER_PULL_MIN_SINE, Math.abs(dx * normal.x + dy * normal.y + dz * normal.z) / (distance * nLength));
+  const cotangent = Math.sqrt(Math.max(0, 1 - sine * sine)) / sine;
+  const perPixel = (2 * distance) / (projectionYY * viewportHeight);
+  return Math.min(0.5 * distance, RIDER_PULL_MIN + RIDER_DEPTH_OFFSET * perPixel * cotangent);
+}
+
+/** Material der Figur: mattes Lambert mit Eckpunktfarben und Dunst; der Vertex-Shader rückt die Figur um `pull` Meter zur Kamera. */
+function createRiderMaterial(pull: { value: number }, pullTop: { value: number }): THREE.MeshLambertMaterial {
+  const material = createSurfaceMaterial({ vertexColors: true });
+  const atmosphere = material.onBeforeCompile;
+  const atmosphereKey = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    atmosphere.call(material, shader, renderer);
+    shader.uniforms.uRiderPull = pull;
+    shader.uniforms.uRiderPullTop = pullTop;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uRiderPull;\nuniform float uRiderPullTop;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+float riderRay = length( mvPosition.xyz );
+float riderPull = uRiderPull * clamp( 1.0 - transformed.y / uRiderPullTop, ${RIDER_PULL_TOP_SHARE.toFixed(2)}, 1.0 );
+gl_Position = projectionMatrix * vec4( mvPosition.xyz * ( ( riderRay - min( riderPull, 0.5 * riderRay ) ) / max( riderRay, 1e-6 ) ), 1.0 );`,
+      );
+  };
+  material.customProgramCacheKey = () => `${atmosphereKey}|rider-pull`;
+  return material;
+}
+
 /** Baut die Figur; `jacketHex` ist die Jackenfarbe. Der Aufrufer fügt `group` der Szene hinzu und ruft am Ende `dispose`. */
 export function createRiderFigure(jacketHex: number): RiderFigure {
   const near = buildNearGeometry();
   const mid = buildMidGeometry();
-  paintJacket(near.geometry, near.tones, jacketHex);
-  paintJacket(mid.geometry, mid.tones, jacketHex);
-  const material = createSurfaceMaterial({ vertexColors: true });
+  paintJacket(near, jacketHex);
+  paintJacket(mid, jacketHex);
+  const pull = { value: RIDER_PULL_MIN };
+  const pullTop = { value: RIDER_PULL_TOP };
+  const material = createRiderMaterial(pull, pullTop);
 
   const group = new THREE.Group();
   group.name = 'rider';
@@ -334,6 +427,10 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
   const plant = createPlantState();
   const angles = createJointAngles();
   const lean = createLeanAngles();
+  const motion = createTurnMotion();
+  const plantArm: PlantMotion = { shoulder: 0, elbow: 0, wrist: 0, abduct: 0 };
+  // Pose mit der Schwungbewegung (Hoch-Tief) für die Gelenkwinkel; die geglättete Grundpose bleibt unberührt.
+  const moved = createPose();
   let fallen = false;
   // Takt der Schiebebewegung: die Physik setzt `pushPhase` außerhalb des Schiebens auf 0, die Figur behält beim Ausblenden der
   // Schiebepose den letzten Takt, damit die Arme nicht zurückspringen.
@@ -347,6 +444,21 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
   let lastTurn = 0;
   let turnAmount = 0;
   const smoothNormal = new THREE.Vector3(0, 1, 0);
+  // Versatz zur Kamera je Bild aus Kamera, Bildhöhe und Bodennormale (für beide Stufen, gemeinsames Material).
+  const bufferSize = new THREE.Vector2();
+  const eyeScratch: Vec3 = { x: 0, y: 0, z: 0 };
+  const updatePull = (renderer: THREE.WebGLRenderer, _scene: THREE.Scene, camera: THREE.Camera): void => {
+    const target = renderer.getRenderTarget();
+    const height = target ? target.height : renderer.getDrawingBufferSize(bufferSize).y;
+    const m = camera.matrixWorld.elements;
+    eyeScratch.x = m[12]!;
+    eyeScratch.y = m[13]!;
+    eyeScratch.z = m[14]!;
+    pull.value = riderDepthPull(eyeScratch, group.position, smoothNormal, camera.projectionMatrix.elements[5]!, height);
+    pullTop.value = Math.max(RIDER_PULL_TOP, pull.value / RIDER_FIGURE_SCALE);
+  };
+  nearMesh.onBeforeRender = updatePull;
+  midMesh.onBeforeRender = updatePull;
 
   // Wurzel: Achsen (links waagerecht, oben, vorn auf dem Hang) für die Umrechnung Welt ↔ Figur.
   const basis = new THREE.Matrix4();
@@ -452,7 +564,11 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
   };
 
   const applyPose = (ground: HeightSampler | null): void => {
-    jointAngles(pose, pushPhase, angles);
+    turnMotion(edge, speed, plant.amount, pose, motion);
+    plantMotion(plantProgress(plant), plantArm);
+    Object.assign(moved, pose);
+    moved.crouch = clamp01(pose.crouch + motion.crouch);
+    jointAngles(moved, pushPhase, angles);
     leanAngles(edge, speed, pose, lean);
     const sit = clamp01(pose.sit);
     const fall = clamp01(pose.fall);
@@ -474,8 +590,10 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
     for (const side of sides) {
       // Die Bindungen liegen auf der Querachse der Ski (bei Querstellung also hintereinander): Drehung um die Hochachse.
       const spacing = side.sign * (SKI_X + angles.spread + BRAKE_STANCE * brakeAmount);
-      const x = spacing * yawCos;
-      const z = -spacing * yawSin;
+      // Innenski läuft voraus (Rechtsschwung: rechter Ski, Seite −1).
+      const lead = side.sign === -Math.sign(motion.lead) ? Math.abs(motion.lead) : 0;
+      const x = spacing * yawCos + lead * yawSin;
+      const z = -spacing * yawSin + lead * yawCos;
       const yaw = skiYaw;
       if (onGround) placeSkiOnGround(side.stand, groundLocal, x, z, yaw, skiEdge);
       else placeSkiFlat(side.stand, x, z, yaw);
@@ -530,14 +648,17 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
     // 3. Oberkörper: Vorlage, Hüftknick (aufrechter als die Beine), Kopf hält den Blick waagerecht.
     const torsoRoll = -0.5 * lean.angulation * (1 - sit);
     torso.rotation.set(angles.torsoLean, torsoYaw, torsoRoll, 'ZXY');
-    head.rotation.set(angles.headTilt, headYaw, -0.6 * (pelvisRoll + torsoRoll) * (1 - fall), 'ZXY');
+    head.rotation.set(angles.headTilt, headYaw + motion.headYaw, -0.6 * (pelvisRoll + torsoRoll) * (1 - fall), 'ZXY');
 
-    // 4. Arme: Grundhaltung, Stockeinsatz auf der Kurveninnenseite, beim Sturz zur Seite gestreckt.
+    // 4. Arme: ruhig vorn und etwas seitlich, Stockeinsatz auf der Kurveninnenseite (ausholen, Spitze vor, vorbeiziehen), beim
+    //    Sturz zur Seite gestreckt; in der Hocke eng zusammen.
+    const tuckness = clamp01(pose.lean / 1.1);
+    const abduct = (ARM_ABDUCT + (ARM_ABDUCT_TUCK - ARM_ABDUCT) * tuckness) * (1 - sit) + 0.1 * sit;
     for (const side of sides) {
-      const p = side.sign === plant.side ? plant.amount : 0;
-      side.shoulder.rotation.set(angles.upperArm - 0.55 * p, 0, side.sign * (0.1 + 0.12 * p + 0.6 * fall));
-      side.elbow.rotation.x = angles.forearm + 0.2 * p;
-      side.hand.rotation.x = angles.pole - 0.75 * p;
+      const own = side.sign === plant.side ? 1 : 0;
+      side.shoulder.rotation.set(angles.upperArm + plantArm.shoulder * own, 0, side.sign * (abduct + plantArm.abduct * own + 0.6 * fall));
+      side.elbow.rotation.x = angles.forearm + plantArm.elbow * own;
+      side.hand.rotation.set(angles.pole + plantArm.wrist * own, 0, side.sign * (angles.poleSplay - PLANT_SPLAY_IN * plant.amount * own));
     }
 
     // 5. Beine: Zwei-Glieder-IK von den Hüftgelenken zu den Knöcheln, das Knie zeigt über die Skispitze.
@@ -545,7 +666,7 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
       side.hip.x = px + side.offset.x;
       side.hip.y = py + side.offset.y;
       side.hip.z = pz + side.offset.z;
-      side.hint.x = side.frame.forward.x;
+      side.hint.x = side.frame.forward.x - motion.kneeIn;
       side.hint.y = side.frame.forward.y;
       side.hint.z = side.frame.forward.z + 1;
       solveLeg(side.knee, side.hip, side.ankle, side.hint, THIGH, SHIN);
@@ -578,8 +699,8 @@ export function createRiderFigure(jacketHex: number): RiderFigure {
       return pushPhase;
     },
     setJacketColor(hex) {
-      paintJacket(near.geometry, near.tones, hex);
-      paintJacket(mid.geometry, mid.tones, hex);
+      paintJacket(near, hex);
+      paintJacket(mid, hex);
     },
     setFallen(value) {
       fallen = value;

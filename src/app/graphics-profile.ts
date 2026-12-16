@@ -1,4 +1,5 @@
-// Effektives Grafikprofil: mischt die Qualitätsstufe mit den drei Einzelschaltern (Schatten, Kantenglättung, Schneefall).
+// Effektives Grafikprofil: mischt die Qualitätsstufe mit den Einzelschaltern (Schatten, Kantenglättung, Schneefall, inzwischen
+// Umgebungsverdeckung, Glanz und Bewegungsunschärfe).
 // Rein (ohne DOM und three), getestet. `qualityProfile` bleibt die reine Stufentabelle; wer eine Überschreibung beachten
 // muss (Lichter, Bildweg, Schneefall), liest dieses Profil statt der Stufe.
 import { antiAliasFor, type AntiAliasMode } from './render-pipeline-plan';
@@ -13,14 +14,23 @@ export interface EffectiveGraphics {
   readonly profile: QualityProfile;
   readonly shadows: ShadowMode;
   readonly antiAlias: AntiAliasMode;
+  /** Nachbearbeitung: nur auf Stufe „hoch“ und nur mit eingeschaltetem Schalter. */
+  readonly ambientOcclusion: boolean;
+  readonly bloom: boolean;
+  readonly motionBlur: boolean;
 }
+
+/** Die Nachbearbeitung (Umgebungsverdeckung, Glanz, Bewegungsunschärfe) gibt es nur auf dieser Stufe. */
+export const POST_EFFECTS_QUALITY: Quality = 'high';
 
 /** Schatten der Stufe: niedrig und mittel eine Karte, hoch zwei. */
 export function shadowModeFor(quality: Quality): ShadowMode {
   return quality === 'high' ? 'cascade' : 'single';
 }
 
-export function effectiveGraphics(settings: Pick<Settings, 'quality'> & { shadowMode?: ShadowSetting; antiAlias?: AntiAliasSetting; snowfall?: SnowfallSetting }): EffectiveGraphics {
+export function effectiveGraphics(
+  settings: Pick<Settings, 'quality'> & { shadowMode?: ShadowSetting; antiAlias?: AntiAliasSetting; snowfall?: SnowfallSetting; ambientOcclusion?: boolean; bloom?: boolean; motionBlur?: boolean },
+): EffectiveGraphics {
   const { quality } = settings;
   const base = qualityProfile(quality);
   const shadowSetting = settings.shadowMode ?? 'auto';
@@ -31,6 +41,9 @@ export function effectiveGraphics(settings: Pick<Settings, 'quality'> & { shadow
     profile: snowSetting === 'auto' ? base : { ...base, snowfallCount: snowfallCountFor(quality, snowSetting) },
     shadows: shadowSetting === 'auto' ? shadowModeFor(quality) : shadowSetting,
     antiAlias: aaSetting === 'auto' ? antiAliasFor(quality) : aaSetting,
+    ambientOcclusion: quality === POST_EFFECTS_QUALITY && (settings.ambientOcclusion ?? false),
+    bloom: quality === POST_EFFECTS_QUALITY && (settings.bloom ?? true),
+    motionBlur: quality === POST_EFFECTS_QUALITY && (settings.motionBlur ?? true),
   };
 }
 

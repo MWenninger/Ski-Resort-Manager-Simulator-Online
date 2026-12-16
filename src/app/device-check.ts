@@ -8,11 +8,24 @@ export interface DeviceSignals {
   anyFine: boolean;
   /** Kennung des Browsers nennt ein Handy (Android, iPhone, „Mobile“). */
   mobileUserAgent: boolean;
+  /** Zahl gleichzeitiger Berührungspunkte (`navigator.maxTouchPoints`); fehlt = 0. Das iPad meldet sich als Mac, hat aber 5. */
+  touchPoints?: number;
+  /** Kennung des Browsers nennt ein iPad oder einen Mac (Safari auf dem iPad gibt sich als Mac aus). */
+  appleUserAgent?: boolean;
 }
 
 /** Gerät ohne Maus und Trackpad, das nach Handy oder Tablet aussieht. Rechner mit Touchscreen und Maus bleiben erlaubt. */
 export function isTouchOnlyDevice(signals: DeviceSignals): boolean {
   return !signals.anyFine && (signals.coarsePrimary || signals.mobileUserAgent);
+}
+
+/**
+ * Tablet (iPad, auch mit Tastatur und Trackpad): ein Apple-Gerät mit Berührungsbildschirm (kein Mac hat einen) oder ein Gerät, dessen
+ * Hauptzeiger der Finger ist. Für den Standard der Grafikstufe („mittel“), nicht für die Sperre.
+ */
+export function isTablet(signals: DeviceSignals): boolean {
+  if (signals.mobileUserAgent && !signals.appleUserAgent) return false;
+  return ((signals.touchPoints ?? 0) > 1 && signals.appleUserAgent === true) || signals.coarsePrimary;
 }
 
 /** Liest die Signale aus dem Browser. */
@@ -22,6 +35,8 @@ export function readDeviceSignals(win: Window = window): DeviceSignals {
     coarsePrimary: matches('(pointer: coarse)'),
     anyFine: matches('(any-pointer: fine)'),
     mobileUserAgent: /Android|iPhone|iPod|Mobile/i.test(win.navigator.userAgent),
+    touchPoints: win.navigator.maxTouchPoints ?? 0,
+    appleUserAgent: /iPad|Macintosh/i.test(win.navigator.userAgent),
   };
 }
 
@@ -36,7 +51,7 @@ export function showTouchOnlyNotice(host: HTMLElement, onContinue: () => void): 
   heading.textContent = 'Nur für Computer';
   const text = document.createElement('p');
   text.textContent =
-    'Ski-Sim wird mit Maus und Tastatur gespielt und läuft auf Handy und Tablet nicht richtig. Bitte öffne die Seite an einem Computer.';
+    'Ski-Sim wird mit Maus (oder Trackpad) und Tastatur gespielt. Auf dem iPad geht es mit Tastatur und Trackpad, zum Beispiel einem Magic Keyboard; nur mit den Fingern läuft es nicht richtig.';
   const row = document.createElement('div');
   row.className = 'dialog-buttons';
   const anyway = document.createElement('button');

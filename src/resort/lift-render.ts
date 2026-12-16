@@ -286,8 +286,9 @@ const DETAILS: readonly LiftDetail[] = ['near', 'mid', 'far'];
  * Stützen in Abschnitten (`pylonSections`, je bis zu drei Stützen) mit je einem Mesh pro Detailstufe; je Bild wird die Stufe
  * aus dem Abstand der Kamera zur nächsten Stütze des Abschnitts gewählt und nur dieses Mesh gezeigt. Nur die nahe Stufe wirft
  * Schatten (`userData.noShadow` an den übrigen, ausgewertet in view.ts). Gewöhnliche Meshes: Frustum-Culling je Abschnitt.
- * W8a: Stehen alle Abschnitte eines Lifts in der mittleren bzw. fernen Stufe, zeigt ein einziges Mesh über alle Stützen des Lifts
- * (`lodAll`) statt eines Meshes je Abschnitt; so kostet ein ferner Lift einen Zeichenaufruf für alle Stützen.
+ * W8a: Steht kein Abschnitt eines Lifts in der nahen Stufe, zeigt ein einziges Mesh über alle Stützen des Lifts (`lodAll`, mittel,
+ * sobald ein Abschnitt mittel ist, sonst fern) statt eines Meshes je Abschnitt; so kostet ein ferner Lift einen Zeichenaufruf für alle Stützen
+ * (G0: auch bei gemischten Stufen, vorher nur bei einheitlicher).
  */
 function createPylonSections(spots: readonly PylonSpot[], terrain: Terrain, look: LiftLook, material: THREE.Material): Pylons {
   const dims = { thickness: look.pylonThickness, cableOffset: look.cableOffset };
@@ -329,9 +330,10 @@ function createPylonSections(spots: readonly PylonSpot[], terrain: Terrain, look
         const detail = liftDetail(nearest, view?.detail);
         section.detail = detail;
       }
-      const first = sections[0]?.detail;
-      const uniform = first !== undefined && first !== 'near' && sections.every((section) => section.detail === first);
-      const all = uniform && first ? lodAll[first] : undefined;
+      // Steht kein Abschnitt in der nahen Stufe, zeigt ein Mesh alle Stützen des Lifts, auch bei gemischten Stufen: sobald ein Abschnitt
+      // mittel ist, in der mittleren (die fernen Abschnitte bekommen dann etwas mehr Detail, wenige Dreiecke), sonst in der fernen.
+      const noNear = sections.length > 0 && sections.every((section) => section.detail !== 'near');
+      const all = noNear ? lodAll[sections.some((section) => section.detail === 'mid') ? 'mid' : 'far'] : undefined;
       for (const mesh of collective) mesh.visible = mesh === all;
       for (const section of sections) {
         for (const detail of DETAILS) section.meshes[detail].visible = !all && detail === section.detail;

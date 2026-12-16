@@ -27,24 +27,59 @@ describe('Gebäude-Detailstufe', () => {
     expect(high.buildingNearRange).toBeGreaterThan(medium.buildingNearRange);
   });
 
-  it('Hütte: nah zwei Meshes, fern ein Kasten mit gemeinsamem Material und ohne Schatten', () => {
+  it('Hütte: nah zwei Meshes, fern ein Kasten im Sammelmesh mit gemeinsamem Material und ohne Schatten', () => {
     const resources = createHutResources();
     const terrain = createFixtureTerrain();
     const hut = { id: 'h1', type: 'lodge' as const, level: 1, position: { x: 0, z: 0 }, rotation: 0 } as Parameters<typeof createHutVisual>[0];
     const visual = createHutVisual(hut, terrain, resources);
+    const batch = resources.farBatch;
     const near = [...visual.group.children];
     expect(near).toHaveLength(2);
     expect(near.map((c) => c.visible)).toEqual([true, true]);
+    batch.flush();
+    expect(batch.mesh.visible).toBe(false);
     visual.setViewpoint(5000, 500, 5000);
-    const far = visual.group.children.find((c) => c.name === 'building-far') as THREE.Mesh;
-    expect(far.userData.noShadow).toBe(true);
-    expect(near.some((c) => (c as THREE.Mesh).material === far.material)).toBe(true);
-    expect(far.visible).toBe(true);
+    batch.flush();
+    expect(batch.mesh.userData.noShadow).toBe(true);
+    expect(near.some((c) => (c as THREE.Mesh).material === batch.mesh.material)).toBe(true);
+    expect(batch.mesh.visible).toBe(true);
+    expect(batch.activeCount).toBe(1);
     expect(near.every((c) => !c.visible)).toBe(true);
     visual.setViewpoint(5, 20, 5);
-    expect(far.visible).toBe(false);
+    batch.flush();
+    expect(batch.mesh.visible).toBe(false);
     expect(near.every((c) => c.visible)).toBe(true);
     visual.dispose();
+    resources.dispose();
+  });
+
+  it('Sammelmesh: viele ferne Hütten sind ein Mesh, Eckpunkte liegen in Weltlage, nur die fernen werden gezeichnet', () => {
+    const resources = createHutResources();
+    const terrain = createFixtureTerrain();
+    const make = (id: string, x: number, z: number): ReturnType<typeof createHutVisual> =>
+      createHutVisual({ id, type: 'lodge' as const, level: 1, position: { x, z }, rotation: 0.5 } as Parameters<typeof createHutVisual>[0], terrain, resources);
+    const huts = [make('a', 0, 0), make('b', 100, 0), make('c', -100, 50)];
+    const batch = resources.farBatch;
+    for (const hut of huts) hut.setViewpoint(5000, 500, 5000);
+    batch.flush();
+    const perHut = resources.farFor('lodge', 1).geometry.getAttribute('position').count;
+    expect(batch.activeCount).toBe(3);
+    expect(batch.drawnVertices).toBe(3 * perHut);
+    expect(batch.mesh.geometry.drawRange.count).toBe(3 * perHut);
+    // Weltlage: der Kasten der Hütte bei x = 100 liegt um 100 m versetzt (Hüllkugel der Hütte als Maß).
+    batch.mesh.geometry.computeBoundingBox();
+    expect(batch.mesh.geometry.boundingBox!.max.x).toBeGreaterThan(100);
+    expect(batch.mesh.geometry.boundingBox!.min.x).toBeLessThan(-100);
+    // Eine Hütte kommt zurück in die Nahstufe, eine wird abgerissen.
+    huts[0]!.setViewpoint(0, 20, 5);
+    huts[1]!.dispose();
+    batch.flush();
+    expect(batch.activeCount).toBe(1);
+    expect(batch.drawnVertices).toBe(perHut);
+    huts[0]!.dispose();
+    huts[2]!.dispose();
+    batch.flush();
+    expect(batch.mesh.visible).toBe(false);
     resources.dispose();
   });
 
@@ -55,8 +90,9 @@ describe('Gebäude-Detailstufe', () => {
     const visual = createGarageVisual(garage, terrain, resources);
     visual.update(garage);
     visual.setViewpoint(5000, 500, 5000);
-    const visible = visual.group.children.filter((c) => c.visible).map((c) => c.name);
-    expect(visible).toEqual(['building-far']);
+    resources.farBatch.flush();
+    expect(visual.group.children.filter((c) => c.visible)).toEqual([]);
+    expect(resources.farBatch.activeCount).toBe(1);
     visual.dispose();
     resources.dispose();
   });

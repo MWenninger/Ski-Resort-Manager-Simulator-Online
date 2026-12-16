@@ -27,6 +27,9 @@ export type AntiAliasSetting = 'auto' | 'none' | 'fxaa' | 'smaa';
 export const ANTI_ALIAS_SETTINGS: readonly AntiAliasSetting[] = ['auto', 'none', 'fxaa', 'smaa'];
 export type SnowfallSetting = 'auto' | 'off' | 'thin' | 'dense';
 export const SNOWFALL_SETTINGS: readonly SnowfallSetting[] = ['auto', 'off', 'thin', 'dense'];
+/** Wetter (nur Darstellung): wechselnd je Tag (fest aus Seed und Tag) oder immer sonnig. */
+export type WeatherSetting = 'changing' | 'sunny';
+export const WEATHER_SETTINGS: readonly WeatherSetting[] = ['changing', 'sunny'];
 
 export interface Settings {
   /** Lautstärke 0 bis 1. */
@@ -39,8 +42,18 @@ export interface Settings {
   shadowMode: ShadowSetting;
   /** Kantenglättung: keine, FXAA oder SMAA; `auto` richtet sich nach der Stufe. */
   antiAlias: AntiAliasSetting;
-  /** Schneefall im Fahrmodus: aus, dünn oder dicht; `auto` richtet sich nach der Stufe. */
+  /** Schneefall im Fahrmodus: aus, dünn oder dicht; `auto` richtet sich nach der Stufe. Höchstwert: das Wetter des Tags nimmt einen Anteil davon. */
   snowfall: SnowfallSetting;
+  /** Wetter je Tag: wechselnd oder immer sonnig. */
+  weather: WeatherSetting;
+  /** Umgebungsverdeckung (Kontaktschatten): nur auf Stufe „hoch“, Standard aus (Leistung). */
+  ambientOcclusion: boolean;
+  /** Glanz auf sonnigem Schnee (Bloom): nur auf Stufe „hoch“. */
+  bloom: boolean;
+  /** Bewegungsunschärfe am Bildrand bei hohem Tempo im Fahrmodus: nur auf Stufe „hoch“. */
+  motionBlur: boolean;
+  /** Talnebel am Morgen und ziehende Wolkenschatten (alle Stufen, nur Shader-Rechnung). */
+  skyEffects: boolean;
   showFps: boolean;
   /** Jackenfarbe der Fahrerfigur im Fahrmodus. */
   riderColor: RiderColor;
@@ -65,6 +78,11 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   shadowMode: 'auto',
   antiAlias: 'auto',
   snowfall: 'auto',
+  weather: 'changing',
+  ambientOcclusion: false,
+  bloom: true,
+  motionBlur: true,
+  skyEffects: true,
   showFps: false,
   riderColor: 'red',
   firstPersonViewAngle: FIRST_PERSON_FOV_DEFAULT,
@@ -134,6 +152,11 @@ export function parseSettings(raw: unknown): Settings {
   if (typeof r.shadowMode === 'string' && (SHADOW_SETTINGS as readonly string[]).includes(r.shadowMode)) out.shadowMode = r.shadowMode as ShadowSetting;
   if (typeof r.antiAlias === 'string' && (ANTI_ALIAS_SETTINGS as readonly string[]).includes(r.antiAlias)) out.antiAlias = r.antiAlias as AntiAliasSetting;
   if (typeof r.snowfall === 'string' && (SNOWFALL_SETTINGS as readonly string[]).includes(r.snowfall)) out.snowfall = r.snowfall as SnowfallSetting;
+  if (typeof r.weather === 'string' && (WEATHER_SETTINGS as readonly string[]).includes(r.weather)) out.weather = r.weather as WeatherSetting;
+  if (typeof r.ambientOcclusion === 'boolean') out.ambientOcclusion = r.ambientOcclusion;
+  if (typeof r.bloom === 'boolean') out.bloom = r.bloom;
+  if (typeof r.motionBlur === 'boolean') out.motionBlur = r.motionBlur;
+  if (typeof r.skyEffects === 'boolean') out.skyEffects = r.skyEffects;
   if (typeof r.showFps === 'boolean') out.showFps = r.showFps;
   if (typeof r.riderColor === 'string' && RIDER_COLORS.some((color) => color.id === r.riderColor)) out.riderColor = r.riderColor as RiderColor;
   if (typeof r.firstPersonViewAngle === 'number' && Number.isFinite(r.firstPersonViewAngle)) {
@@ -150,6 +173,15 @@ function load(): Settings {
     // Speicher gesperrt oder kaputt: Standardwerte.
   }
   return { ...DEFAULT_SETTINGS };
+}
+
+/** Hat der Browser schon gespeicherte Einstellungen? (Sonst darf der Start einen gerätegerechten Standard setzen.) */
+export function hasStoredSettings(): boolean {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
 }
 
 let current: Settings | null = null;

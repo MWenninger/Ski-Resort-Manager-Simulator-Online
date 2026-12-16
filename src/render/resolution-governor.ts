@@ -82,3 +82,11 @@ export function stepGovernor(g: GovernorState, intervalMs: number): boolean {
   }
   return false;
 }
+
+/**
+ * Pixelverhältnis der Verfolgersicht im Fahrmodus: das des Grafikprofils mal Reglerfaktor, aber nie unter 1 (darunter wird das Bild
+ * matschig) und nie über dem Profil. Auf „niedrig“ (Profil 1) ändert sich also nichts.
+ */
+export function chaseCanvasRatio(profileRatio: number, scale: number): number {
+  return Math.min(profileRatio, Math.max(1, profileRatio * scale));
+}

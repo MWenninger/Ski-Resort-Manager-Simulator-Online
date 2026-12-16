@@ -11,7 +11,8 @@ import type { Terrain } from '../core/terrain';
 import { PartBuilder } from '../render/parts-render';
 import { addFlagPole, addGabledRoof, addGables, BUILDING_COLORS, FOUNDATION_DEPTH, vec as v, windowOn as kitWindowOn } from '../render/building-kit';
 import { buildingRadius } from './building-lod';
-import { buildFarShell, createBuildingLod } from './building-far-render';
+import { hotelChimneyTop } from './chimney-spots';
+import { buildFarShell, createBuildingLod, FarBatch } from './building-far-render';
 import { createSurfaceMaterial, createUnlitSurfaceMaterial } from '../render/surface-material';
 
 /** Maße in echten Metern (Faktor 1): Grundriss aus `core/hotel.ts`, Stockwerk `HOTEL_FLOOR_HEIGHT` (3,0 m), Dach mit ≈ 0,6 m Überstand. */
@@ -91,7 +92,8 @@ export function buildHotelParts(floors: number, width: number, depth: number): {
   addGabledRoof(solid, { width: width, halfDepth: hd, overhang: OVERHANG, rise: ROOF_RISE, wallTop, thickness: ROOF_THICKNESS });
   // Kamin auf der Rückseite des Daches (klein: 0,7 × 0,7 m).
   const chimneyZ = -hd * 0.3;
-  const chimneyTop = wallTop + ROOF_RISE * 0.7 + 1.0;
+  // Höhe aus `chimney-spots.ts`: dort steigt auch der Rauch auf.
+  const chimneyTop = hotelChimneyTop(floors);
   solid.box(v(width * 0.25, (wallTop + 0.6 + chimneyTop) / 2, chimneyZ), v(0.7, chimneyTop - wallTop - 0.6, 0.7), 0, COLOR.stone);
   solid.box(v(width * 0.25, chimneyTop + 0.1, chimneyZ), v(0.9, 0.2, 0.9), 0, COLOR.stoneDark);
   solid.box(v(width * 0.25, chimneyTop + 0.25, chimneyZ), v(0.7, 0.12, 0.7), 0, COLOR.snow);
@@ -168,6 +170,8 @@ export interface HotelResources {
   farParts(floors: number): THREE.BufferGeometry;
   readonly bodyMaterial: THREE.MeshLambertMaterial;
   readonly glowMaterial: THREE.MeshBasicMaterial;
+  /** Sammelmesh aller fernen Hotels (ein Zeichenaufruf); die Ansicht hängt `farBatch.mesh` in die Szene und ruft `farBatch.flush()` je Bild. */
+  readonly farBatch: FarBatch;
   dispose(): void;
 }
 
@@ -177,7 +181,9 @@ export function createHotelResources(): HotelResources {
   const bodyMaterial = createSurfaceMaterial({ vertexColors: true });
   // Fenster leuchten warm (unabhängig vom Licht): „im Hotel ist etwas los“.
   const glowMaterial = createUnlitSurfaceMaterial({ vertexColors: true });
+  const farBatch = new FarBatch('hotel-far-batch', bodyMaterial);
   return {
+    farBatch,
     parts(floors) {
       let entry = cache.get(floors);
       if (!entry) {
@@ -204,6 +210,7 @@ export function createHotelResources(): HotelResources {
         entry.glow.dispose();
       }
       cache.clear();
+      farBatch.dispose();
       bodyMaterial.dispose();
       glowMaterial.dispose();
     },
@@ -224,9 +231,11 @@ export function createHotelVisual(hotel: Hotel, terrain: Terrain, resources: Hot
   group.name = `hotel-${hotel.id}`;
   const body = new THREE.Mesh(undefined, resources.bodyMaterial);
   const glow = new THREE.Mesh(undefined, resources.glowMaterial);
+  // Leuchtende Fensterflächen werfen keinen Schatten (G0: ein Aufruf weniger je Hotel im Schattenlauf).
+  glow.userData.noShadow = true;
   group.add(body, glow);
   // Hüllkugel für 3 Stockwerke (Start); jedes weitere Stockwerk ändert den Abstand nur um wenige Meter.
-  const lod = createBuildingLod(group, resources.bodyMaterial, buildingRadius(HOTEL_WIDTH + 2, HOTEL_DEPTH + 4, 3 * FLOOR_HEIGHT), (3 * FLOOR_HEIGHT) / 2);
+  const lod = createBuildingLod(group, resources.farBatch, buildingRadius(HOTEL_WIDTH + 2, HOTEL_DEPTH + 4, 3 * FLOOR_HEIGHT), (3 * FLOOR_HEIGHT) / 2);
   let shown = 0;
   const update = (state: Pick<Hotel, 'beds'>): void => {
     const floors = hotelFloors(state);
@@ -245,6 +254,7 @@ export function createHotelVisual(hotel: Hotel, terrain: Terrain, resources: Hot
     update,
     setViewpoint: lod.setViewpoint,
     dispose() {
+      lod.dispose();
       group.removeFromParent();
     },
   };

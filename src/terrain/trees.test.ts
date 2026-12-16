@@ -18,7 +18,10 @@ import {
   placeTrees,
   ROAD_CLEARING_HALF_WIDTH,
   TreeField,
+  isSolitarySpot,
+  SOLITARY_MEADOW_END,
   TreeIndex,
+  YOUNG_SCALE_MAX,
   treeLineDistance,
 } from './trees';
 
@@ -37,7 +40,8 @@ describe('Bäume', () => {
       const z = trees.z[k]!;
       const zone = terrain.zoneAt(x, z);
       expect(['forest', 'valley', 'meadow']).toContain(zone);
-      if (zone === 'meadow') expect(treeLineDistance(terrain, x, z)).toBeLessThan(FOREST_TRANSITION_WIDTH);
+      // Hinter dem Streifen stehen nur Einzelbäume (`isSolitarySpot`), nie Wald.
+      if (zone === 'meadow') expect(treeLineDistance(terrain, x, z) < FOREST_TRANSITION_WIDTH || isSolitarySpot(terrain, x, z)).toBe(true);
       else expect(trees.y[k]!).toBeLessThan(terrain.treeLine);
     }
   });
@@ -298,7 +302,7 @@ describe('Übergang Wald → Matte', () => {
       const z = set.z[k]!;
       const zone = fixture.zoneAt(x, z);
       if (zone === 'meadow') {
-        expect(treeLineDistance(fixture, x, z)).toBeLessThan(FOREST_TRANSITION_WIDTH);
+        expect(treeLineDistance(fixture, x, z) < FOREST_TRANSITION_WIDTH || isSolitarySpot(fixture, x, z)).toBe(true);
         meadowCount++;
         meadowScale += set.scale[k]!;
       } else if (zone === 'forest') {
@@ -447,5 +451,64 @@ describe('Stabile Baum-Kennung und Schneisen-Kennung', () => {
     } as unknown as Piste;
     const moved = { ...base, points: base.points.map((q, i) => (i === 1 ? { x: q.x + 1, z: q.z - 3 } : { ...q })) };
     expect(clearingKey([moved], [])).not.toBe(clearingKey([base], []));
+  });
+});
+
+describe('Junge Bäume und Einzelbäume', () => {
+  const terrain = testMountain(4242);
+  const trees = placeTrees(terrain, 4242);
+  const density = createForestDensity(terrain, 4242);
+
+  it('im lichten Saum stehen mehr junge (kleine) Bäume als im dichten Wald', () => {
+    let fringe = 0;
+    let fringeYoung = 0;
+    let dense = 0;
+    let denseYoung = 0;
+    for (let k = 0; k < trees.count; k++) {
+      const x = trees.x[k]!;
+      const z = trees.z[k]!;
+      if (isSolitarySpot(terrain, x, z) && density(x, z) === 0) continue;
+      const d = density(x, z);
+      // Junge Bäume haben höchstens `YOUNG_SCALE_MAX` der Größe 0,75 bis 1,35 (mal Höhenfaktor): deutlich unter 0,75 mal 0,65.
+      const young = trees.scale[k]! < 0.75 * YOUNG_SCALE_MAX * 1.35;
+      if (d < 0.1) {
+        fringe++;
+        if (young) fringeYoung++;
+      } else if (d > 0.45) {
+        dense++;
+        if (young) denseYoung++;
+      }
+    }
+    expect(fringe).toBeGreaterThan(100);
+    expect(dense).toBeGreaterThan(1000);
+    expect(fringeYoung / fringe).toBeGreaterThan(2 * (denseYoung / dense));
+    expect(fringeYoung / fringe).toBeGreaterThan(0.3);
+  });
+
+  it('Einzelbäume stehen hinter dem Übergangsstreifen bis SOLITARY_MEADOW_END, sparsam und nie im Wald', () => {
+    let beyond = 0;
+    for (let k = 0; k < trees.count; k++) {
+      const x = trees.x[k]!;
+      const z = trees.z[k]!;
+      if (terrain.zoneAt(x, z) !== 'meadow') continue;
+      const d = treeLineDistance(terrain, x, z);
+      if (d >= FOREST_TRANSITION_WIDTH) {
+        beyond++;
+        expect(d).toBeLessThan(SOLITARY_MEADOW_END);
+        expect(terrain.slopeAt(x, z)).toBeLessThanOrEqual(0.5);
+      }
+    }
+    expect(beyond).toBeGreaterThan(5);
+    // Einzelbäume sind spärlich: viel weniger als Bäume im Streifen.
+    expect(beyond).toBeLessThan(trees.count * 0.05);
+  });
+
+  it('die bisherigen Wald-Standorte bleiben bis auf Einzelbäume unverändert (Zufallsstrom des Seeds unberührt)', () => {
+    // Zwei Läufe gleich; Einzelbäume nur dort, wo `isSolitarySpot` gilt, alle übrigen Bäume stehen auf Rasterzellen mit Walddichte.
+    const again = placeTrees(terrain, 4242);
+    expect(Array.from(again.id)).toEqual(Array.from(trees.id));
+    let forestTrees = 0;
+    for (let k = 0; k < trees.count; k++) if (density(trees.x[k]!, trees.z[k]!) > 0) forestTrees++;
+    expect(forestTrees).toBeGreaterThan(trees.count * 0.9);
   });
 });

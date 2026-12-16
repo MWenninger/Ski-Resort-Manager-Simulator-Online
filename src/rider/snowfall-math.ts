@@ -32,6 +32,16 @@ export const SNOWFALL_MAX_POINT_PIXELS = 14;
 /** Deckkraft der Flocken. */
 export const SNOWFALL_OPACITY = 0.85;
 
+/**
+ * Zahl der gezeichneten Flocken: Höchstwert aus Stufe bzw. Schalter (`maxCount`) mal Anteil des Wetters (0 bis 1), auf ganze
+ * Flocken, höchstens `SNOWFALL_MAX_COUNT`.
+ */
+export function snowfallFlakes(maxCount: number, weatherShare: number): number {
+  const share = Number.isFinite(weatherShare) ? Math.min(1, Math.max(0, weatherShare)) : 0;
+  const max = Number.isFinite(maxCount) ? Math.max(0, maxCount) : 0;
+  return Math.min(SNOWFALL_MAX_COUNT, Math.round(max * share));
+}
+
 /** Zeit nach `dt` weiter; bleibt in [0, `SNOWFALL_TIME_WRAP`). Negative und nicht endliche Schritte zählen als 0. */
 export function advanceSnowfallTime(time: number, dt: number): number {
   const step = Number.isFinite(dt) && dt > 0 ? dt : 0;

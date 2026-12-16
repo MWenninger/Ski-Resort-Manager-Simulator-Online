@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CLOSE_SECONDS, OPEN_SECONDS } from '../core/day';
-import { CAMERA_NEAR, CASCADE_ANCHOR, cameraFar, dayFraction, installCascadeShadowChunk, SHADOW_NORMAL_BIAS, skyDomeRadius, sunAt, type SunState } from './lighting';
+import { WEATHER_LOOKS } from '../render/weather-model';
+import { CAMERA_NEAR, CASCADE_ANCHOR, cameraFar, dayFraction, installCascadeShadowChunk, SHADOW_NORMAL_BIAS, skyDomeRadius, sunAt, weatherTarget, type SunState } from './lighting';
 
 const fresh = (): SunState => ({
   direction: new THREE.Vector3(),
@@ -104,3 +105,29 @@ describe('Schattenkaskaden im Shader-Baustein', () => {
     }
   });
 });
+
+describe('Wetter im Licht', () => {
+  it('sonnig ändert Sonnenstand und Farben nicht; bewölkt dämpft die Sonne und macht den Dunst grauer', () => {
+    for (const f of [0, 0.5, 1]) {
+      const plain = sunAt(f, fresh());
+      const sunny = sunAt(f, fresh(), WEATHER_LOOKS.sunny);
+      expect(sunny.sunIntensity).toBe(plain.sunIntensity);
+      expect(sunny.haze.equals(plain.haze)).toBe(true);
+      expect(sunny.zenith.equals(plain.zenith)).toBe(true);
+      const cloudy = sunAt(f, fresh(), WEATHER_LOOKS.cloudy);
+      expect(cloudy.sunIntensity).toBeLessThan(plain.sunIntensity);
+      expect(cloudy.direction.equals(plain.direction)).toBe(true);
+      const spread = (c: THREE.Color): number => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+      expect(spread(cloudy.zenith)).toBeLessThan(spread(plain.zenith));
+    }
+  });
+
+  it('Ziel-Wetter: Dev-Wetter vor „immer sonnig“ vor Seed und Tag; Tag 1 sonnig', () => {
+    const day = 24 * 3600;
+    expect(weatherTarget(9, OPEN_SECONDS, false, null).kind).toBe('sunny');
+    expect(weatherTarget(9, 5 * day + OPEN_SECONDS, true, null).kind).toBe('sunny');
+    expect(weatherTarget(9, 5 * day + OPEN_SECONDS, true, 'snow').kind).toBe('snow');
+    expect(weatherTarget(9, 5 * day + OPEN_SECONDS, true, 'snow').look.snowfall).toBe(1);
+  });
+});
+

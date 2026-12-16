@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { RiderState } from './physics';
 import { AIR_POSE, BRAKE_POSE, PUSH_POSE, RIDE_POSE, SIT_POSE, STAND_POSE, TUCK_POSE } from './pose';
 import { RIDER_SEAT_SINK } from './lift-ride';
-import { SKI_CONTACT_POINTS, THIGH_RADIUS } from './rider-dims';
-import { createRiderFigure, hipHeight, jointAngles, pushStroke, RIDER_FIGURE_SCALE, riderTriangleCount, SEATED_HIP_HEIGHT } from './rider-render';
+import { FP_EYE_LOCAL, SKI_CONTACT_POINTS, SKI_X, THIGH_RADIUS } from './rider-dims';
+import { BONE } from './rider-figure-render';
+import { createRiderFigure, hipHeight, jointAngles, pushStroke, RIDER_DEPTH_OFFSET, RIDER_FIGURE_SCALE, riderDepthPull, riderTriangleCount, SEATED_HIP_HEIGHT } from './rider-render';
 
 function rider(over: Partial<RiderState> = {}): RiderState {
   return { x: 3, y: 10, z: -4, vx: 0, vy: 0, vz: 0, heading: 0, edge: 0, tuck: false, pushing: false, pushPhase: 0, braking: false, grounded: true, pisteId: null, pisteDistance: null, rock: false, ...over };
@@ -12,13 +13,13 @@ function rider(over: Partial<RiderState> = {}): RiderState {
 const UP = { x: 0, y: 1, z: 0 };
 
 describe('Fahrerfigur', () => {
-  it('Dreiecke: nah 3.000–5.000, mittel 500–1.000 (W4a; Obergrenzen als Wächter)', () => {
+  it('Dreiecke: nah 3.000–4.400, mittel 400–800 (G-F: nicht mehr als vorher; Obergrenzen als Wächter)', () => {
     const near = riderTriangleCount('near');
     expect(near).toBeGreaterThan(3000);
-    expect(near).toBeLessThan(5000);
+    expect(near).toBeLessThanOrEqual(4400);
     const mid = riderTriangleCount('mid');
-    expect(mid).toBeGreaterThan(500);
-    expect(mid).toBeLessThan(1000);
+    expect(mid).toBeGreaterThan(400);
+    expect(mid).toBeLessThanOrEqual(800);
   });
 
   it('ein Zeichenaufruf je Stufe: je ein SkinnedMesh nah und mittel auf demselben Skelett, nah sichtbar', () => {
@@ -396,5 +397,109 @@ describe('Bein-IK an der echten Figur (Mangel A6): beide Ski liegen auf der Flä
       expect(side({ edge: 0.3 }, {})).toBe(-1);
       expect(side({ edge: 0.3 }, { edge: -0.3 })).toBe(1);
     });
+  });
+});
+
+describe('Ich-Sicht (G-F): nichts vom eigenen Körper ragt in die Kamera', () => {
+  /** Kleinster Abstand (m, Weltmaß) eines Eckpunkts der nahen Stufe, der nicht am Kopf hängt, vom Augenpunkt. */
+  const eyeClearance = (figure: ReturnType<typeof createRiderFigure>): number => {
+    figure.group.updateMatrixWorld(true);
+    let mesh: THREE.SkinnedMesh | null = null;
+    figure.group.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh && o.name === 'rider-near') mesh = o;
+    });
+    const near = mesh as unknown as THREE.SkinnedMesh;
+    const head = figure.bones.head;
+    const eye = head.getWorldPosition(new THREE.Vector3());
+    const q = head.getWorldQuaternion(new THREE.Quaternion());
+    eye.add(new THREE.Vector3(FP_EYE_LOCAL.x, FP_EYE_LOCAL.y, FP_EYE_LOCAL.z).multiplyScalar(RIDER_FIGURE_SCALE).applyQuaternion(q));
+    const position = near.geometry.getAttribute('position');
+    const bones = near.geometry.getAttribute('skinIndex');
+    const p = new THREE.Vector3();
+    let min = Infinity;
+    for (let i = 0; i < position.count; i++) {
+      if (bones.getX(i) === BONE.head) continue;
+      p.fromBufferAttribute(position, i);
+      near.applyBoneTransform(i, p);
+      p.applyMatrix4(near.matrixWorld);
+      min = Math.min(min, p.distanceTo(eye));
+    }
+    return min;
+  };
+
+  it('Stand, Fahrt, Hocke, Kurve mit Stockeinsatz, Bremsen, Schieben, Sitzen: Abstand ≥ 0,17 m (nahe Ebene 0,15 m)', () => {
+    const figure = createRiderFigure(0xff0000);
+    const cases: { state: RiderState; seated?: boolean; turn?: boolean }[] = [
+      { state: rider() },
+      { state: rider({ vx: 12 }) },
+      { state: rider({ vx: 22, tuck: true }) },
+      { state: rider({ vx: 13, edge: 0.6 }), turn: true },
+      { state: rider({ vx: 10, braking: true }) },
+      { state: rider({ vx: 2, pushing: true, pushPhase: 0.5 }) },
+      { state: rider({ vx: 2, pushing: true, pushPhase: 0 }) },
+      { state: rider(), seated: true },
+    ];
+    for (const { state, seated, turn } of cases) {
+      figure.snap(state, UP, seated ?? false);
+      if (turn) {
+        // Umkanten: Stockeinsatz läuft, Hand und Stock schwingen vor.
+        for (let i = 0; i < 30; i++) figure.update({ ...state, edge: -0.6 }, UP, 1 / 60);
+        for (let i = 0; i < 9; i++) figure.update(state, UP, 1 / 60);
+      }
+      expect(eyeClearance(figure)).toBeGreaterThanOrEqual(0.17);
+    }
+    figure.dispose();
+  });
+});
+
+
+describe('Haltung nach Vorbild', () => {
+  /** Lage (Raum der Figur, Entwurfsmaß) von Hand, Stockspitze, Knie und Becken je Seite nach dem Einrasten auf ebener Fläche. */
+  const measure = (state: RiderState) => {
+    const figure = createRiderFigure(0xff0000);
+    figure.snap(state, UP, false, () => state.y);
+    figure.group.updateMatrixWorld(true);
+    let mesh: THREE.SkinnedMesh | null = null;
+    figure.group.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh && !mesh) mesh = o;
+    });
+    const bones = (mesh as unknown as THREE.SkinnedMesh).skeleton.bones;
+    const local = (v: THREE.Vector3): THREE.Vector3 => figure.group.worldToLocal(v);
+    const sides = ([[1, BONE.handL, BONE.shinL], [-1, BONE.handR, BONE.shinR]] as const).map(([sign, hand, shin]) => ({
+      sign,
+      hand: local(bones[hand]!.getWorldPosition(new THREE.Vector3())),
+      tip: local(bones[hand]!.localToWorld(new THREE.Vector3(0, -1.07, 0))),
+      knee: local(bones[shin]!.getWorldPosition(new THREE.Vector3())),
+    }));
+    const pelvis = local(figure.bones.pelvis.getWorldPosition(new THREE.Vector3()));
+    figure.dispose();
+    return { sides, pelvis };
+  };
+
+  it('Stand und Fahrt: Hände auf Hüfthöhe neben dem Körper, Stöcke schräg nach hinten außen, Spitzen über dem Schnee und unter dem Knie', () => {
+    for (const state of [rider(), rider({ vx: 10 })]) {
+      const { sides, pelvis } = measure(state);
+      for (const { sign, hand, tip, knee } of sides) {
+        expect(Math.abs(hand.y - pelvis.y)).toBeLessThan(0.15);
+        expect(Math.sign(hand.x)).toBe(sign);
+        expect(Math.abs(hand.x)).toBeGreaterThan(0.25);
+        expect(hand.z).toBeLessThan(0.45);
+        expect(tip.z).toBeLessThan(hand.z - 0.3);
+        expect(Math.sign(tip.x)).toBe(sign);
+        expect(Math.abs(tip.x)).toBeGreaterThan(SKI_X + 0.1);
+        expect(tip.y).toBeGreaterThan(0.05);
+        expect(tip.y).toBeLessThan(knee.y);
+      }
+    }
+  });
+
+  it('Versatz zur Kamera: wie der alte Faktor bei streifendem Blick, klein bei steilem Blick, höchstens die halbe Entfernung', () => {
+    const steep = riderDepthPull({ x: 0, y: 1.8, z: 0 }, { x: 0, y: 0, z: 1 }, UP, 1, 1000);
+    const grazing = riderDepthPull({ x: 0, y: 3, z: -6 }, { x: 0, y: 0, z: 0 }, UP, 1, 1000);
+    expect(steep).toBeLessThan(0.05);
+    expect(grazing).toBeGreaterThan(steep);
+    // Bei 6,7 m, Bildhöhe 1000 und 1/tan = 1: Tiefe je Bildpunkt ≈ 1,34 cm × cot (= 2) × Faktor.
+    expect(grazing).toBeCloseTo(0.005 + RIDER_DEPTH_OFFSET * ((2 * Math.hypot(3, 6)) / 1000) * 2, 3);
+    expect(riderDepthPull({ x: 0, y: 0.01, z: -6 }, { x: 0, y: 0, z: 0 }, UP, 1, 50)).toBeLessThan(3.01);
   });
 });

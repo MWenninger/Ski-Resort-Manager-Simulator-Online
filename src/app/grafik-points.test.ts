@@ -6,7 +6,7 @@ import { CONNECTION_RADIUS } from '../core/connect';
 import { queueZoneLayout } from '../core/queue-zone';
 import { stationFrame, toWorld } from '../core/station-frame';
 import type { GameState, Piste } from '../core/state';
-import { firstChairLift, firstPiste, grafikPoints, GRAFIK_POINT_NAMES, idNumber, inQueueZone, OFFPISTE_GAP, pisteMiddle, resortBounds, STATION_QUEUE_MARGIN, STRATEGY_MID_DISTANCE, STRATEGY_NEAR_DISTANCE } from './grafik-points';
+import { DRIVE_EYE_POINT_NAMES, DRIVE_POINT_NAMES, firstChairLift, firstPiste, grafikPoints, GRAFIK_POINT_NAMES, idNumber, inQueueZone, OFFPISTE_GAP, pisteMiddle, resortBounds, STATION_QUEUE_MARGIN, STRATEGY_MID_DISTANCE, STRATEGY_NEAR_DISTANCE } from './grafik-points';
 
 function withBluePiste(state: GameState): GameState {
   state.pistes.push({
@@ -27,10 +27,24 @@ function withBluePiste(state: GameState): GameState {
 describe('Kamerapunkte für die Grafik-Messungen', () => {
   const terrain = createFixtureTerrain();
 
-  it('liefert immer alle sieben Namen in fester Reihenfolge', () => {
+  it('liefert immer alle elf Namen in fester Reihenfolge (vier Verfolger, vier Ich-Sicht, drei Strategie)', () => {
     const points = grafikPoints(withBluePiste(createFixtureState()), terrain);
     expect(points.map((p) => p.name)).toEqual([...GRAFIK_POINT_NAMES]);
     expect(points.every((p) => p.ok)).toBe(true);
+    expect(GRAFIK_POINT_NAMES).toHaveLength(11);
+  });
+
+  it('Ich-Sicht-Punkte teilen Ort und Blickrichtung mit ihrem Verfolger-Punkt und tragen das Merkmal eye', () => {
+    const points = grafikPoints(withBluePiste(createFixtureState()), terrain);
+    DRIVE_POINT_NAMES.forEach((base, index) => {
+      const chase = points.find((p) => p.name === base)!;
+      const eye = points.find((p) => p.name === DRIVE_EYE_POINT_NAMES[index])!;
+      expect(chase.eye).toBeUndefined();
+      expect(eye.eye).toBe(true);
+      expect(eye.mode).toBe('drive');
+      expect(eye.drive).toEqual(chase.drive);
+    });
+    expect(points.filter((p) => p.mode === 'strategy').every((p) => p.eye === undefined)).toBe(true);
   });
 
   it('ist deterministisch: gleicher Zustand gibt gleiche Punkte', () => {
@@ -47,7 +61,8 @@ describe('Kamerapunkte für die Grafik-Messungen', () => {
     empty.pistes.length = 0;
     const none = grafikPoints(empty, terrain);
     expect(none.filter((p) => p.ok).map((p) => p.name)).toEqual([]);
-    expect(none).toHaveLength(7);
+    expect(none).toHaveLength(11);
+    expect(none.filter((p) => p.name.endsWith('-eye')).every((p) => p.eye === true && !p.ok)).toBe(true);
   });
 
   it('wählt die erste Piste nach Id-Nummer, nicht nach Text', () => {

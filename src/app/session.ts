@@ -135,10 +135,15 @@ export function runSession(options: SessionOptions): Promise<void> {
   const scene = new THREE.Scene();
   sceneH = scene;
   const camera = new THREE.PerspectiveCamera(45, 1, CAMERA_NEAR, cameraFar(terrain));
-  const lighting = createLighting(scene, renderer, terrain, camera);
+  const lighting = createLighting(scene, renderer, terrain, camera, state.seed);
   // Bildweg W1a: Tone-Mapping und Kantenglättung je Qualitätsstufe (render-pipeline.ts).
   // Die Linse der Ich-Sicht kommt aus dem Fahrmodus (`ctx` entsteht erst unten; gelesen wird erst beim Zeichnen).
-  const pipeline = createRenderPipeline(renderer, scene, camera, () => ctx.drive.lens);
+  // Tempo für die Bewegungsunschärfe (nur „hoch“); nicht in der Pause, nicht im Zeitraffer und nicht im Lift.
+  const blurSpeed = (): number => {
+    const drive = ctx.drive;
+    return drive.active && !drive.paused && drive.boost <= 1 && !drive.telemetry.seat ? drive.telemetry.speed : 0;
+  };
+  const pipeline = createRenderPipeline(renderer, scene, camera, () => ctx.drive.lens, () => ctx.drive.active, blurSpeed);
   pipelineH = pipeline;
   lightingH = lighting;
 

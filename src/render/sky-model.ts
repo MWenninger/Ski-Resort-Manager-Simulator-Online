@@ -156,6 +156,18 @@ export const CLOUD_COVER = 0.3;
 const CLOUD_SOFT = 0.2;
 const CLOUD_OPACITY = 0.6;
 const CLOUD_HORIZON = 0.14;
+/**
+ * Wolkenschatten am Boden (`skyCloudShade`): dasselbe Rauschen wie die Wolken, aber mit eigenem, kleinerem Raster am Boden
+ * (`CLOUD_SHADOW_CELL`; mit dem Himmelsraster wären die Flecken 3–4 km groß und kaum zu sehen) und eigener Bedeckung (Uniform
+ * `uAtmoCloudShadow` = (Stärke, Bedeckung); sonnig 0,45 ≈ 29 % des Bodens im Schatten, Messung mit einem TS-Spiegel des Rauschens).
+ * 2 Oktaven, 3 auf „mittel“/„hoch“. Der Schatten zieht mit dem Wind (`uSkyCloud.xy`, Anzeigezeit) über den Hang, versetzt um den
+ * Weg zur Sonne in `CLOUD_SHADOW_ALTITUDE` Höhe. `CLOUD_SHADOW_CELL` = `CLOUD_CELL` / 3, damit der Umbruch des Windversatzes
+ * (`CLOUD_PERIOD` × `CLOUD_CELL`) ein Vielfaches der Rauschperiode bleibt (kein Sprung).
+ */
+const CLOUD_SHADOW_MIN_SUN = 0.2;
+const CLOUD_SHADOW_SOFT = 0.12;
+export const CLOUD_SHADOW_CELL = 600;
+const CLOUD_SHADOW_ALTITUDE = 1200;
 /** Schattenseite der Wolken (Anteil zur grauen Farbe) und Silberrand zur Sonne (nur „mittel“/„hoch“). */
 const CLOUD_SHADE = 0.45;
 const CLOUD_SILVER = 0.35;
@@ -204,6 +216,8 @@ uniform highp vec4 uPanoRidge[ ${PANORAMA_LAYERS.length} ];
 uniform highp vec4 uPanoFreq[ ${PANORAMA_LAYERS.length} ];
 uniform highp vec4 uPanoPhase[ ${PANORAMA_LAYERS.length} ];
 uniform highp vec4 uPanoMisc;
+uniform vec2 uAtmoCloudShadow;
+uniform float uSkySunVis;
 `;
 
 const PANO_SHAPE = `const vec3 PANO_SHAPE[ ${PANORAMA_LAYERS.length} ] = vec3[ ${PANORAMA_LAYERS.length} ]( ${PANORAMA_LAYERS.map((l) => v3(l.a, l.b, l.clear)).join(', ')} );`;
@@ -243,6 +257,20 @@ float skyCloudAmount( vec3 dir ) {
   float edge = 1.0 - uSkyCloud.w;
   return smoothstep( edge, edge + ${f(CLOUD_SOFT)}, n ) * smoothstep( 0.0, ${f(CLOUD_HORIZON)}, dir.y );
 }
+float skyCloudShade( highp vec3 p ) {
+  if ( uAtmoCloudShadow.x <= 0.0 || uSkyCloud.w <= 0.0 ) return 1.0;
+  vec3 s = uAtmoSunDir;
+  highp vec2 q = ( p.xz + s.xz / max( s.y, ${f(CLOUD_SHADOW_MIN_SUN)} ) * ${f(CLOUD_SHADOW_ALTITUDE)} + uSkyCloud.xy ) / ${f(CLOUD_SHADOW_CELL)};
+  float n = 0.5 * skyNoise( q ) + 0.25 * skyNoise( q * 2.0 + vec2( 17.0, 9.0 ) );
+  float norm = 0.75;
+  if ( uSkyCloud.z > 0.5 ) {
+    n += 0.125 * skyNoise( q * 4.0 + vec2( 51.0, 27.0 ) );
+    norm = 0.875;
+  }
+  n /= norm;
+  float edge = 1.0 - uAtmoCloudShadow.y;
+  return 1.0 - uAtmoCloudShadow.x * smoothstep( edge - ${f(CLOUD_SHADOW_SOFT)}, edge + ${f(CLOUD_SHADOW_SOFT)}, n );
+}
 vec3 skyClouds( vec3 dir, vec3 sky, float amount ) {
   if ( amount <= 0.0 ) return sky;
   float toSun = max( dot( dir, uAtmoSunDir ), 0.0 );
@@ -254,20 +282,20 @@ vec3 skyClouds( vec3 dir, vec3 sky, float amount ) {
 vec3 skySunGlow( vec3 dir ) {
   float c = max( dot( dir, uAtmoSunDir ), 0.0 );
   float glow = ${f(SUN_GLOW_CORE)} * pow( c, ${f(SUN_GLOW_CORE_POWER)} ) + uSkyCloud.z * ${f(SUN_GLOW_WIDE)} * pow( c, ${f(SUN_GLOW_WIDE_POWER)} );
-  return uAtmoSunHaze * glow;
+  return uAtmoSunHaze * glow * uSkySunVis;
 }
 vec3 skyHorizonGlow( vec3 dir ) {
   vec2 h = normalize( dir.xz + vec2( 1.0e-5 ) );
   vec2 s = normalize( uAtmoSunDir.xz + vec2( 1.0e-5 ) );
   float low = 1.0 - smoothstep( ${f(SUN_LOW_SIN)}, ${f(SUN_HIGH_SIN)}, uAtmoSunDir.y );
   float glow = ${f(HORIZON_GLOW)} * ( 0.35 + 0.65 * low ) * pow( max( dot( h, s ), 0.0 ), ${f(HORIZON_GLOW_POWER)} ) * exp( - abs( dir.y ) * ${f(HORIZON_GLOW_FALL)} );
-  return uAtmoSunHaze * glow;
+  return uAtmoSunHaze * glow * uSkySunVis;
 }
 vec3 skySunDisk( vec3 dir, vec3 sky, float cloud ) {
   float c = dot( dir, uAtmoSunDir );
   float angle = sqrt( max( 2.0 * ( 1.0 - c ), 0.0 ) );
   float disk = 1.0 - smoothstep( ${f(SUN_DISK_RADIUS * 0.75)}, ${f(SUN_DISK_RADIUS)}, angle );
-  return mix( sky, uSkySun * ${f(SUN_DISK_GAIN)}, disk * ( 1.0 - 0.85 * cloud ) );
+  return mix( sky, uSkySun * ${f(SUN_DISK_GAIN)}, disk * ( 1.0 - 0.85 * cloud ) * uSkySunVis );
 }
 vec2 skyPanoRidge( int k, float theta, float side ) {
   vec4 fr = uPanoFreq[ k ];

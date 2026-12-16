@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RiderState } from './physics';
-import { createEmissionBuffer, softDiscPixels, SprayPool, sprayEmissions, sprayEmissionsInto, SPRAY_LIFE_MAX, SPRAY_MAX_PARTICLES, SPRAY_MAX_SPAWN_PER_FRAME } from './spray-math';
+import { createEmissionBuffer, hardBrake, HARD_BRAKE_FROM, HARD_BRAKE_FULL, softDiscPixels, SprayPool, sprayEmissions, sprayEmissionsInto, SPRAY_LIFE_MAX, SPRAY_MAX_PARTICLES, SPRAY_MAX_SPAWN_PER_FRAME } from './spray-math';
 import { SKI_HALF_SPACING } from './trail-math';
 
 function rider(over: Partial<RiderState> = {}): RiderState {
@@ -193,5 +193,37 @@ describe('Schneestaub: Scheiben-Textur', () => {
     expect(alphaAt(0, 0)).toBe(0);
     expect(alphaAt(0, 7)).toBeLessThan(30);
     expect(alphaAt(7, 7)).toBeGreaterThan(alphaAt(3, 7));
+  });
+});
+
+describe('Hartes Bremsen', () => {
+  it('die Härte ist 0 unter der Schwelle, 1 ab voller Härte und dazwischen stetig', () => {
+    expect(hardBrake(HARD_BRAKE_FROM - 1)).toBe(0);
+    expect(hardBrake(HARD_BRAKE_FULL + 5)).toBe(1);
+    let last = 0;
+    for (let v = HARD_BRAKE_FROM; v <= HARD_BRAKE_FULL; v += 0.5) {
+      expect(hardBrake(v)).toBeGreaterThanOrEqual(last);
+      last = hardBrake(v);
+    }
+  });
+
+  it('bei hohem Tempo bremst der Staubschwall deutlich dichter als die einfache Formel', () => {
+    const slow = sprayEmissions(rider({ braking: true, vx: 5 }))[0]!;
+    const fast = sprayEmissions(rider({ braking: true, vx: 18 }))[0]!;
+    expect(slow.rate).toBeCloseTo(50 + 6 * 5, 9);
+    expect(fast.rate).toBeGreaterThan(2 * (50 + 6 * 18) * 0.99);
+  });
+
+  it('harte Bremsung wirft den Staub höher, weiter und länger als eine sanfte', () => {
+    const soft = new SprayPool(400);
+    const hard = new SprayPool(400);
+    for (let i = 0; i < 100; i++) {
+      soft.spawn('brake', rider({ braking: true, vx: 4 }));
+      hard.spawn('brake', rider({ braking: true, vx: 18 }));
+    }
+    const mean = (a: Float32Array, n: number): number => a.slice(0, n).reduce((sum, v) => sum + v, 0) / n;
+    expect(mean(hard.vy, 100)).toBeGreaterThan(mean(soft.vy, 100) * 1.3);
+    expect(mean(hard.life, 100)).toBeGreaterThan(mean(soft.life, 100) * 1.2);
+    expect(mean(hard.vx.map(Math.abs), 100)).toBeGreaterThan(mean(soft.vx.map(Math.abs), 100));
   });
 });

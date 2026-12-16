@@ -30,6 +30,13 @@ export const MAX_SPEED = 41.7;
 export const TURN_RATE_SLOW = 2.4;
 /** Tempo, bei dem die Drehrate auf die Hälfte gefallen ist (m/s); Drehrate = TURN_RATE_SLOW · ref / (ref + v). */
 export const TURN_SPEED_REF = 10;
+/**
+ * Ab diesem Tempo (m/s, 80 km/h) wächst der Kurvenradius nicht weiter: Kantenhalt und Drehrate steigen dann
+ * mit dem Tempo so, dass der engste Bogen bei vollem Lenken so groß bleibt wie bei 80 km/h (aufrecht ~49 m, Hocke ~62 m).
+ */
+export const CARVE_CAP_SPEED = 80 / 3.6;
+/** Über `CARVE_CAP_SPEED` verlangt volles Lenken so viel mehr als der Kantenhalt (leichtes Überdrehen wie darunter, es rutscht etwas). */
+export const CARVE_CAP_OVERTURN = 1.2;
 /** Drehrate in der Hocke als Anteil (Hocke lenkt träger). */
 export const TUCK_TURN_FACTOR = 0.6;
 /** Drehrate in der Luft als Anteil. */

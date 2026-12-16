@@ -14,6 +14,11 @@ describe('Budget-Wächter (Dreiecke, Zeichenaufrufe)', () => {
     for (const name of GRAFIK_POINT_NAMES) expect(budgetModeOf(name)).toBe(name.startsWith('drive') ? 'drive' : 'strategy');
   });
 
+  it('Ich-Sicht-Punkte (drive-*-eye) fallen unter das Fahrmodus-Budget', () => {
+    expect(budgetModeOf('drive-blue-eye')).toBe('drive');
+    expect(checkBudget([measure('drive-red-eye', 700_000, 251)])).toEqual([{ point: 'drive-red-eye', mode: 'drive', metric: 'calls', value: 251, limit: 250 }]);
+  });
+
   it('meldet nichts, solange alle Werte höchstens der Grenze entsprechen', () => {
     expect(checkBudget([measure('drive-blue', 1_200_000, 250), measure('strategy-far', 1_500_000, 350)])).toEqual([]);
   });

@@ -105,7 +105,7 @@ describe('Entwicklungs-Haken', () => {
     vi.stubGlobal('window', fakeWindow);
     const off = installDevHooks(makeContext());
     expect(typeof fakeWindow['__renderStats']).toBe('function');
-    expect(Object.keys(fakeWindow['__grafik'] as object).sort()).toEqual(['checkBudget', 'go', 'look', 'measureAll', 'names', 'points', 'ramp', 'waitFrames']);
+    expect(Object.keys(fakeWindow['__grafik'] as object).sort()).toEqual(['checkBudget', 'driveAt', 'go', 'goSettled', 'look', 'measureAll', 'names', 'objects', 'points', 'ramp', 'scene', 'waitFrames']);
     off();
     expect(fakeWindow['__renderStats']).toBeUndefined();
     expect(fakeWindow['__grafik']).toBeUndefined();
@@ -135,7 +135,11 @@ describe('Entwicklungs-Haken', () => {
     expect(grafik.go('gibt-es-nicht').reason).toContain('unbekannt');
     expect(ctx.game.state.time).toBe(time);
     expect(ctx.game.state.speed).toBe(speed);
-    expect(grafik.points().map((p) => p.name)).toHaveLength(7);
+    expect(grafik.points().map((p) => p.name)).toHaveLength(11);
+    // Ich-Sicht-Punkte starten an derselben Stelle wie ihr Verfolger-Punkt.
+    expect(grafik.go('drive-red-eye').ok).toBe(true);
+    expect(ctx.drive.active).toBe(true);
+    expect(grafik.go('drive-blue-eye').ok).toBe(false);
   });
 
   it('go meldet fehlende Bau-Kamera, statt still nichts zu tun', () => {

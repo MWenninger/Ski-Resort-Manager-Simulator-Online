@@ -7,6 +7,8 @@ import { HUT_DOOR_GAP, SUMMIT_DECK_HEIGHT, SUMMIT_LOUNGE_Z, SUMMIT_DEPTH, SUMMIT
 import { PartBuilder } from '../render/parts-render';
 import { addFlagPole, BUILDING_COLORS, FOUNDATION_DEPTH, vec as v } from '../render/building-kit';
 import { buildFarShell } from './building-far-render';
+import { summitDetails } from './hut-detail';
+import { addTerraceDetails } from './hut-detail-render';
 
 /** Fertige Geometrien eines Modells: festes Material mit Licht und leuchtendes Material. */
 export interface HutGeometry {
@@ -125,6 +127,9 @@ export function buildSummitRestaurant(): HutGeometry {
   SUMMIT_TABLE_X.forEach((x, i) => {
     for (const pair of [-0.07, 0.07]) solid.box(v(x + pair, 0.2, deckFront + 0.45), v(0.1, 1.6, 0.03), 0, skiColors[i % skiColors.length] ?? 0x1f1f23);
   });
+
+  // Liegestühle mit Sonnenschirm an den Enden der Terrasse und Skiständer neben dem Gebäude (nur in der nahen Stufe).
+  addTerraceDetails(solid, summitDetails());
 
   // Aussichtskubus auf dem Dach (hinten links) mit Glasband, Flachdach und Schnee.
   const cubeX = -3.0;

@@ -159,6 +159,8 @@ export function createFigurePool(scene: THREE.Scene, camera: THREE.Camera, range
   /** Referenzabstand der Vergrößerung (m), je Bild aus `begin`. */
   let referenceDistance = Infinity;
   const up = new THREE.Vector3(0, 1, 0);
+  const forward = new THREE.Vector3(0, 0, 1);
+  const roll = new THREE.Quaternion();
   const color = new THREE.Color();
 
   const disposeMeshes = (list: THREE.InstancedMesh[]): void => {
@@ -226,7 +228,7 @@ export function createFigurePool(scene: THREE.Scene, camera: THREE.Camera, range
   allocate(START_CAPACITY);
   allocateSeated(START_CAPACITY);
 
-  const put: PutFigure = (x, y, z, heading, skill, seated = false, anchor) => {
+  const put: PutFigure = (x, y, z, heading, skill, seated = false, anchor, lean = 0) => {
     const cam = camera.position;
     const dx = x - cam.x;
     const dy = y - cam.y;
@@ -283,6 +285,8 @@ export function createFigurePool(scene: THREE.Scene, camera: THREE.Camera, range
       position.set(x, seated ? y + SEAT_CUSHION_HEIGHT * (1 - k) : y, z);
     }
     rotation.setFromAxisAngle(up, heading);
+    // Kurvenlage: Drehung um die Längsachse (lokal +z) nach der Blickrichtung; positiv neigt die Figur nach rechts.
+    if (lean !== 0) rotation.multiply(roll.setFromAxisAngle(forward, lean));
     matrix.compose(position, rotation, scale);
     body.setMatrixAt(used, matrix);
     head.setMatrixAt(used, matrix);

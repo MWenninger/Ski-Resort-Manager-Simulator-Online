@@ -5,8 +5,20 @@ import type { Quality } from './settings';
 /** Kantenglättung nach dem Szenen-Durchgang. */
 export type AntiAliasMode = 'none' | 'fxaa' | 'smaa';
 
-/** Ein Durchgang des Bildwegs in Zeichenreihenfolge. */
-export type RenderPassKind = 'scene' | 'output' | 'fxaa' | 'smaa';
+/**
+ * Ein Durchgang des Bildwegs in Zeichenreihenfolge. G4/G7 (nur „hoch“, `render/post-effects.ts`): `ao` Umgebungsverdeckung (halbe
+ * Auflösung), `bloom` Glanz (3 Zeichnungen in Viertelauflösung), `combine` Mischen in voller Auflösung (auch Bewegungsunschärfe).
+ */
+export type RenderPassKind = 'scene' | 'ao' | 'bloom' | 'combine' | 'output' | 'fxaa' | 'smaa';
+
+/** Nachbearbeitung je Bild (aus `effectiveGraphics`; dort nur auf „hoch“ und mit eingeschaltetem Schalter). */
+export interface PostEffectFlags {
+  readonly ambientOcclusion: boolean;
+  readonly bloom: boolean;
+  readonly motionBlur: boolean;
+}
+
+export const NO_POST_EFFECTS: PostEffectFlags = { ambientOcclusion: false, bloom: false, motionBlur: false };
 
 export interface RenderPlan {
   readonly antiAlias: AntiAliasMode;
@@ -17,11 +29,16 @@ export interface RenderPlan {
    */
   readonly composer: boolean;
   readonly passes: readonly RenderPassKind[];
-  /** Zusätzliche Vollbild-Zeichnungen je Bild gegenüber dem direkten Zeichnen (OutputPass 1, FXAA 1, SMAA 3). */
+  /**
+   * Zusätzliche Vollbild-Zeichnungen je Bild gegenüber dem direkten Zeichnen (OutputPass 1, FXAA 1, SMAA 3; Verdeckung 1, Glanz 3, Mischen 1).
+   * Höchstwert: Glanz und Unschärfe laufen nur, wenn sie im Bild etwas tun (Sonne bzw. Tempo).
+   */
   readonly fullscreenDraws: number;
+  /** Nachbearbeitung; die Szene braucht für die Verdeckung eine Tiefentextur. */
+  readonly post: PostEffectFlags;
 }
 
-const DRAWS: Record<RenderPassKind, number> = { scene: 0, output: 1, fxaa: 1, smaa: 3 };
+const DRAWS: Record<RenderPassKind, number> = { scene: 0, ao: 1, bloom: 3, combine: 1, output: 1, fxaa: 1, smaa: 3 };
 
 const ANTI_ALIAS: Record<Quality, AntiAliasMode> = { low: 'none', medium: 'fxaa', high: 'smaa' };
 
@@ -30,16 +47,32 @@ export function antiAliasFor(quality: Quality): AntiAliasMode {
   return ANTI_ALIAS[quality];
 }
 
-/** Durchgänge je Stufe: niedrig ohne Composer, mittel FXAA, hoch SMAA; `override` (Einzelschalter) ersetzt die Stufe. */
-export function renderPlanFor(quality: Quality, override?: AntiAliasMode): RenderPlan {
+/**
+ * Durchgänge je Stufe: niedrig ohne Composer, mittel FXAA, hoch SMAA; `override` (Einzelschalter) ersetzt die Stufe. `post`
+ *: Nachbearbeitung zwischen Szene und OutputPass; mit ihr läuft immer der Composer (auch ohne Kantenglättung).
+ */
+export function renderPlanFor(quality: Quality, override?: AntiAliasMode, post: PostEffectFlags = NO_POST_EFFECTS): RenderPlan {
   const antiAlias = override ?? ANTI_ALIAS[quality];
-  const passes: RenderPassKind[] = antiAlias === 'none' ? ['scene'] : ['scene', 'output', antiAlias];
+  const anyPost = post.ambientOcclusion || post.bloom || post.motionBlur;
+  const passes: RenderPassKind[] = ['scene'];
+  if (post.ambientOcclusion) passes.push('ao');
+  if (post.bloom) passes.push('bloom');
+  if (anyPost) passes.push('combine');
+  const composer = antiAlias !== 'none' || anyPost;
+  if (composer) passes.push('output');
+  if (antiAlias !== 'none') passes.push(antiAlias);
   return {
     antiAlias,
-    composer: antiAlias !== 'none',
+    composer,
     passes,
     fullscreenDraws: passes.reduce((sum, pass) => sum + DRAWS[pass], 0),
+    post: { ambientOcclusion: post.ambientOcclusion, bloom: post.bloom, motionBlur: post.motionBlur },
   };
+}
+
+/** Muss der Bildweg neu gebaut werden (andere Durchgänge)? */
+export function samePasses(a: RenderPlan, b: RenderPlan): boolean {
+  return a.passes.length === b.passes.length && a.passes.every((pass, i) => pass === b.passes[i]);
 }
 
 /**

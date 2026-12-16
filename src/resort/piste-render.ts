@@ -16,6 +16,7 @@ import { pisteLook } from './piste-look';
 import {
   PISTE_ATTRIBUTES,
   PISTE_COLOR_GLSL,
+  PISTE_DAY,
   PISTE_EDGE_WIDTH,
   PISTE_FRAGMENT_DECLARATION,
   PISTE_NORMAL_GLSL,
@@ -60,6 +61,8 @@ export function pisteRenderOrder(layer: number): number {
  */
 function installPisteShader(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
+    // Tageszeit: ein Uniform für alle Pistenebenen und Qualitätswechsel.
+    shader.uniforms.uPisteDay = PISTE_DAY;
     const anchors = ['#include <common>', '#include <begin_vertex>'].every((a) => shader.vertexShader.includes(a))
       && ['#include <common>', '#include <color_fragment>', '#include <normal_fragment_maps>'].every((a) => shader.fragmentShader.includes(a));
     if (!anchors) console.warn(`installPisteShader: Anker fehlt im Shader von ${material.type}, kein Pistenmuster`);
@@ -76,13 +79,22 @@ function installPisteShader(material: THREE.MeshStandardMaterial): void {
 
 /**
  * Pistenmaterial: Lambert (Standard, „niedrig“, nur Vertexfarben) oder Schneematerial mit Pisten-Shader („mittel“ und
- * „hoch“). `layer` wählt die Überlagerungs-Ebene (stärkerer `polygonOffset` je Ebene). Das Schneematerial ist durchsichtig (weicher
- * Rand), schreibt aber Tiefe: die Überdeckung entscheidet weiter der `polygonOffset`; ein Durchgang trotz `DoubleSide`.
+ * „hoch“). `layer` wählt die Überlagerungs-Ebene (stärkerer `polygonOffset` je Ebene, gegen den Boden). Beide Arten laufen im
+ * durchsichtigen Durchgang (nach dem Boden) und schreiben KEINE Tiefe (seit 2.5.45): Gegen Boden und Objekte wird weiter getestet,
+ * untereinander entscheidet allein die Zeichenreihenfolge (`pisteRenderOrder`). Vorher trennte zwei sich überdeckende Pisten nur eine
+ * Stufe `polygonOffset`; in der Ferne reichte die Tiefengenauigkeit dafür nicht, übereinander gebaute Pisten flackerten. Ein Durchgang
+ * trotz `DoubleSide`.
  */
 export function createPisteMaterial(kind: SnowMaterialKind = 'lambert', layer = 0): THREE.Material {
-  const parameters = { vertexColors: true, side: THREE.DoubleSide, ...decalOffset(PISTE_OFFSET_BASE + (layer % PISTE_LAYERS)) };
+  const parameters = {
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    ...decalOffset(PISTE_OFFSET_BASE + (layer % PISTE_LAYERS)),
+  };
   if (kind === 'lambert') return createSurfaceMaterial(parameters);
-  return createSnowMaterial({ ...parameters, transparent: true, depthWrite: true, forceSinglePass: true }, 'piste', installPisteShader);
+  return createSnowMaterial({ ...parameters, forceSinglePass: true }, 'piste', installPisteShader);
 }
 
 /** Höhe der gezeichneten Bodenfläche an (x, z) (`ViewContext.drive.groundHeight`, sonst `meshHeightAt`). */

@@ -20,14 +20,14 @@ export interface PoseTargets {
   fall: number;
 }
 
-/** Pose im Stand: fast aufrecht. */
-export const STAND_POSE: Readonly<PoseTargets> = { crouch: 0, lean: 0.05, brake: 0, sit: 0, push: 0, fall: 0 };
-/** Pose beim Fahren: leicht in den Knien. */
-export const RIDE_POSE: Readonly<PoseTargets> = { crouch: 0.35, lean: 0.35, brake: 0, sit: 0, push: 0, fall: 0 };
+/** Pose im Stand: aufrecht, Knie leicht gebeugt (Vorbild 2026-12-15). */
+export const STAND_POSE: Readonly<PoseTargets> = { crouch: 0.08, lean: 0.06, brake: 0, sit: 0, push: 0, fall: 0 };
+/** Pose beim Fahren: leicht in den Knien, Oberkörper fast aufrecht (Vorbild). */
+export const RIDE_POSE: Readonly<PoseTargets> = { crouch: 0.35, lean: 0.22, brake: 0, sit: 0, push: 0, fall: 0 };
 /** Pose in der Hocke (W). */
 export const TUCK_POSE: Readonly<PoseTargets> = { crouch: 1, lean: 1.1, brake: 0, sit: 0, push: 0, fall: 0 };
 /** Pose in der Luft. */
-export const AIR_POSE: Readonly<PoseTargets> = { crouch: 0.6, lean: 0.4, brake: 0, sit: 0, push: 0, fall: 0 };
+export const AIR_POSE: Readonly<PoseTargets> = { crouch: 0.6, lean: 0.3, brake: 0, sit: 0, push: 0, fall: 0 };
 /** Pose beim Bremsen (parallel quergestellt): leichte Hocke, Oberkörper eher aufrecht, Gewicht zurück. */
 export const BRAKE_POSE: Readonly<PoseTargets> = { crouch: 0.5, lean: 0.15, brake: 1, sit: 0, push: 0, fall: 0 };
 /** Pose beim Stockschieben (W unter PUSH_MAX_SPEED): Knie leicht gebeugt, Oberkörper vorgelehnt; die Arme bewegt `jointAngles` nach `pushPhase`. */
@@ -168,6 +168,11 @@ export function updatePlant(plant: PlantState, edge: number, speed: number, dt: 
 export const ANGULATION_SHARE = 0.4;
 const ANGULATION_FROM = 3;
 const ANGULATION_FULL = 14;
+/**
+ * Größte Kurvenlage der Figur (rad, ~50°): die Physik liefert größere Kantwinkel (seit 2.5.48 wächst der Kantenhalt über 80 km/h,
+ * bis ~80°); so weit gekippt wirkte die Figur wie im Sturz. Nur die Lage der Figur wird begrenzt, Schwungbewegung und Stockeinsatz sehen den vollen Wert.
+ */
+export const LEAN_MAX = 0.87;
 /** Größter Kantwinkel der Ski gegen die Fläche (rad); mehr sähe aus wie ein Sturz. */
 export const SKI_MAX_EDGE = 0.8;
 /** Seitliche Lage der Figur beim Sturz (rad, nach links). */
@@ -187,15 +192,106 @@ export function createLeanAngles(): LeanAngles {
 }
 
 /**
- * Kurvenlage aus dem Kantwinkel der Physik (`edge` = atan(v·ω/g), also schon aus Drehrate und Tempo), Hüftknick als
- * tempoabhängiger Anteil davon; Sitzen hebt beides auf, ein Sturz legt die Figur zur Seite.
+ * Kurvenlage aus dem Kantwinkel der Physik (`edge` = atan(v·ω/g), also schon aus Drehrate und Tempo), höchstens `LEAN_MAX`, Hüftknick
+ * als tempoabhängiger Anteil davon; Sitzen hebt beides auf, ein Sturz legt die Figur zur Seite.
  */
 export function leanAngles(edge: number, speed: number, pose: Readonly<PoseTargets>, out: LeanAngles = createLeanAngles()): LeanAngles {
   const active = (1 - clamp(pose.sit, 0, 1)) * (1 - clamp(pose.fall, 0, 1));
-  const lean = edge * active;
+  const lean = clamp(edge, -LEAN_MAX, LEAN_MAX) * active;
   const angulation = lean * ANGULATION_SHARE * smoothstep(ANGULATION_FROM, ANGULATION_FULL, speed);
   out.incline = lean + FALL_ROLL * clamp(pose.fall, 0, 1) * (1 - clamp(pose.sit, 0, 1));
   out.angulation = angulation;
   out.skiEdge = clamp(lean + angulation * 0.5, -SKI_MAX_EDGE, SKI_MAX_EDGE);
   return out;
+}
+
+// --- Schwungbewegung (Paket G-F): Hoch-Tief, Kopf in die Kurve, Innenski vor, Knie nach innen ---
+
+/** Zusätzliche Kniebeugung (crouch-Anteil) im Scheitel eines vollen Schwungs und Streckung beim Umkanten (mit dem Stockeinsatz). */
+export const UPDOWN_DEPTH = 0.22;
+export const UPDOWN_RISE = 0.14;
+/** Kopfdrehung in die Kurve je rad Kantwinkel und höchstens (rad). */
+export const HEAD_TURN = 0.6;
+export const HEAD_TURN_MAX = 0.38;
+/** Der kurveninnere Ski läuft so weit voraus (m, Entwurfsmaß). */
+export const INSIDE_LEAD = 0.08;
+/** Knie zur Kurveninnenseite: so viel Querrichtung bekommt die Kniezielrichtung (Anteil). */
+export const KNEE_IN = 0.55;
+/** Kantwinkel (rad) und Tempo (m/s), ab dem ein Schwung voll zählt. */
+const TURN_EDGE_FULL = 0.55;
+const TURN_SPEED_FROM = 3;
+const TURN_SPEED_FULL = 10;
+
+export interface TurnMotion {
+  /** Zusatz zur Kniebeugung (crouch, positiv = tiefer). */
+  crouch: number;
+  /** Kopfdrehung um die Hochachse (rad, positiv = nach links, wie die Drehung um +y). */
+  headYaw: number;
+  /** Vorlauf des Innenskis (m): positiv = rechter Ski vorn (Rechtsschwung), negativ = linker. */
+  lead: number;
+  /** Knie nach innen: positiv = nach rechts (−x), negativ = nach links. */
+  kneeIn: number;
+}
+
+export function createTurnMotion(): TurnMotion {
+  return { crouch: 0, headYaw: 0, lead: 0, kneeIn: 0 };
+}
+
+/**
+ * Bewegung im Schwung aus Kantwinkel `edge` (> 0 = Rechtsschwung), Tempo und Stärke des Stockeinsatzes (`PlantState.amount`):
+ * im Scheitel tiefer, beim Umkanten hoch; der Kopf schaut in die Kurve, der Innenski läuft voraus, die Knie drücken nach innen
+ * (Gewicht auf dem Außenski). Sitzen, Sturz, Bremsen und Schieben heben alles auf, die Hocke das Hoch-Tief.
+ */
+export function turnMotion(edge: number, speed: number, plantAmount: number, pose: Readonly<PoseTargets>, out: TurnMotion = createTurnMotion()): TurnMotion {
+  const active = (1 - clamp(pose.sit, 0, 1)) * (1 - clamp(pose.fall, 0, 1)) * (1 - clamp(pose.brake, 0, 1)) * (1 - clamp(pose.push, 0, 1));
+  const free = 1 - clamp((pose.lean - RIDE_POSE.lean) / (TUCK_POSE.lean - RIDE_POSE.lean), 0, 1);
+  const turn = smoothstep(0.05, TURN_EDGE_FULL, Math.abs(edge)) * smoothstep(TURN_SPEED_FROM, TURN_SPEED_FULL, speed) * active;
+  const side = Math.sign(edge);
+  out.crouch = free * (UPDOWN_DEPTH * turn - UPDOWN_RISE * clamp(plantAmount, 0, 1) * active);
+  out.headYaw = -clamp(edge * HEAD_TURN, -HEAD_TURN_MAX, HEAD_TURN_MAX) * active;
+  out.lead = INSIDE_LEAD * turn * side;
+  out.kneeIn = KNEE_IN * turn * side;
+  return out;
+}
+
+/** Armbewegung eines Stockeinsatzes über seinen Verlauf. */
+export interface PlantMotion {
+  /** Oberarm zusätzlich nach vorn (rad, negativ = vor). */
+  shoulder: number;
+  /** Ellbogen streckt sich (rad, positiv). */
+  elbow: number;
+  /** Handgelenk kippt die Stockspitze nach vorn (rad, negativ = Spitze vor). */
+  wrist: number;
+  /** Arm etwas zur Seite (rad). */
+  abduct: number;
+}
+
+/** Bis zu diesem Anteil des Einsatzes schwingt die Stockspitze vor (Ausholen), dann steckt sie und der Fahrer zieht vorbei. */
+export const PLANT_TOUCH = 0.35;
+
+/**
+ * Armbewegung zum Fortschritt `t` (0..1) eines Stockeinsatzes: das Handgelenk holt schnell aus und bringt die Spitze bis
+ * `PLANT_TOUCH` nach vorn in den Schnee, danach gleitet die Hand vorbei und kehrt zurück; der Arm reicht dabei weich vor.
+ * Bei t ≤ 0 und t ≥ 1 alles 0.
+ */
+export function plantMotion(t: number, out: PlantMotion = { shoulder: 0, elbow: 0, wrist: 0, abduct: 0 }): PlantMotion {
+  if (!(t > 0 && t < 1)) {
+    out.shoulder = 0;
+    out.elbow = 0;
+    out.wrist = 0;
+    out.abduct = 0;
+    return out;
+  }
+  const reach = Math.sin(Math.PI * t);
+  const flick = t < PLANT_TOUCH ? Math.sin((Math.PI / 2) * (t / PLANT_TOUCH)) : Math.cos((Math.PI / 2) * ((t - PLANT_TOUCH) / (1 - PLANT_TOUCH)));
+  out.shoulder = -0.5 * reach;
+  out.elbow = 0.3 * reach;
+  out.wrist = -1.0 * flick;
+  out.abduct = 0.1 * reach;
+  return out;
+}
+
+/** Fortschritt (0..1) des laufenden Stockeinsatzes; 1 = keiner. */
+export function plantProgress(plant: Readonly<PlantState>): number {
+  return plant.time < PLANT_DURATION ? plant.time / PLANT_DURATION : 1;
 }

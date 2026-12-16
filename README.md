@@ -1,6 +1,6 @@
 # Ski-Sim
 
-Version 3.0
+Version 3.1
 
 Skigebiet-Manager als 3D-Sandbox im Browser (Three.js, TypeScript). Du baust Lifte, Pisten, Hütten, Garagen und Hotels auf einem zufälligen Alpenberg, führst Gäste, Geld und Saison und schaust ihnen beim Skifahren zu. Im Fahrmodus fährst du dein Gebiet selbst ab: mit den Liften hinauf, über die Pisten oder durch den Tiefschnee hinunter, wahlweise hinter der Figur oder durch ihre eigenen Augen.
 

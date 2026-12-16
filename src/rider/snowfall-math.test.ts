@@ -11,6 +11,7 @@ import {
   SNOWFALL_VERTEX_BEGIN,
   SNOWFALL_VERTEX_DECLARATIONS,
   snowfallAlpha,
+  snowfallFlakes,
   snowfallRelative,
   wrapAxis,
 } from './snowfall-math';
@@ -117,3 +118,14 @@ describe('Schneefall: Shader-Text', () => {
 });
 
 const [bx_, by_, bz_] = SNOWFALL_BOX;
+
+describe('Schneefall nach Wetter', () => {
+  it('Anteil des Wetters an der Höchstzahl, ganze Flocken, nie über dem Puffer', () => {
+    expect(snowfallFlakes(1500, 0)).toBe(0);
+    expect(snowfallFlakes(1500, 1)).toBe(1500);
+    expect(snowfallFlakes(600, 0.25)).toBe(150);
+    expect(snowfallFlakes(1500, 2)).toBe(1500);
+    expect(snowfallFlakes(99999, 1)).toBe(SNOWFALL_MAX_COUNT);
+    expect(snowfallFlakes(1500, Number.NaN)).toBe(0);
+  });
+});

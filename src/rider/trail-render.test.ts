@@ -177,4 +177,30 @@ describe('Skispur (Zeichnung ohne GPU)', () => {
     drive(trail, 0, 5);
     expect(trail.sampleCount()).toBeGreaterThan(0);
   });
+
+  it('Stockabdrücke: ein Schwungwechsel hinterlässt ein kleines Viereck vor und neben dem Fahrer, im selben Netz, niedrig keines', () => {
+    for (const quality of ['medium', 'high'] as const) {
+      const { trail, attr } = setup(quality);
+      const capacity = qualityProfile(quality).trailMax;
+      const markBase = capacity * TRAIL_PROFILE_VERTS;
+      // Gerade, dann Rechtsschwung: der rechte Stock wird nach PLANT_TOUCH gesetzt.
+      for (let i = 0; i < 20; i++) trail.update(rider({ x: i * 0.2, edge: 0 }), 1 / 60);
+      for (let i = 0; i < 30; i++) trail.update(rider({ x: 4 + i * 0.2, edge: 0.5 }), 1 / 60);
+      const position = attr('position');
+      const color = attr('color');
+      // Vier Eckpunkte des ersten Abdrucks hinter dem Spurring; Spitze vorn rechts (z > 0 bei Winkel 0), vor dem Fahrer.
+      expect(color.getW(markBase)).toBeGreaterThan(0.3);
+      expect(position.getX(markBase)).toBeGreaterThan(4);
+      expect(position.getZ(markBase)).toBeGreaterThan(0.2);
+      // Nur ein Mesh, Zeichenumfang schließt die Abdrücke ein.
+      const index = trail.mesh.geometry.getIndex()!;
+      expect(trail.mesh.geometry.drawRange.count).toBeGreaterThanOrEqual(capacity * 24 + 6);
+      expect(index.getX(capacity * 24 + 1)).toBeGreaterThanOrEqual(markBase);
+    }
+    const low = setup('low');
+    for (let i = 0; i < 20; i++) low.trail.update(rider({ x: i * 0.2, edge: 0 }), 1 / 60);
+    for (let i = 0; i < 30; i++) low.trail.update(rider({ x: 4 + i * 0.2, edge: 0.5 }), 1 / 60);
+    const lowBase = qualityProfile('low').trailMax * TRAIL_PROFILE_VERTS;
+    expect(low.attr('color').getW(lowBase)).toBe(0);
+  });
 });

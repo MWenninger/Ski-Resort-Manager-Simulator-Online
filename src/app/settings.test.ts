@@ -64,3 +64,18 @@ describe('Sichtfeld der Ich-Sicht', () => {
     expect(parseSettings({ firstPersonViewAngle: 'weit' }).firstPersonViewAngle).toBe(FIRST_PERSON_FOV_DEFAULT);
   });
 });
+
+describe('neue Schalter', () => {
+  it('Standard: Wetter wechselnd, Umgebungsverdeckung aus, Glanz und Bewegungsunschärfe an', () => {
+    expect([DEFAULT_SETTINGS.weather, DEFAULT_SETTINGS.ambientOcclusion, DEFAULT_SETTINGS.bloom, DEFAULT_SETTINGS.motionBlur, DEFAULT_SETTINGS.skyEffects]).toEqual(['changing', false, true, true, true]);
+  });
+
+  it('ältere gespeicherte Einstellungen ohne die neuen Felder laden weiter (Standardwerte), gültige Werte werden übernommen', () => {
+    const old = parseSettings({ volume: 0.3, quality: 'medium', snowfall: 'thin' });
+    expect(old).toEqual({ ...DEFAULT_SETTINGS, volume: 0.3, quality: 'medium', snowfall: 'thin' });
+    const set = parseSettings({ weather: 'sunny', ambientOcclusion: true, bloom: false, motionBlur: false, skyEffects: false });
+    expect([set.weather, set.ambientOcclusion, set.bloom, set.motionBlur, set.skyEffects]).toEqual(['sunny', true, false, false, false]);
+    const bad = parseSettings({ weather: 'regen', ambientOcclusion: 1, bloom: 'ja', motionBlur: null });
+    expect([bad.weather, bad.ambientOcclusion, bad.bloom, bad.motionBlur]).toEqual(['changing', false, true, true]);
+  });
+});

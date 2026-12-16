@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { scaleLensRatios } from './lens-model';
 import {
+  chaseCanvasRatio,
   GOVERNOR_LEVELS,
   GOVERNOR_START_LEVEL,
   createGovernor,
@@ -65,5 +66,15 @@ describe('Auflösungsregler der Ich-Sicht', () => {
     const low = scaleLensRatios(full, 0.4);
     expect(low.canvas).toBe(1);
     expect(low.scene).toBe(1);
+  });
+});
+
+describe('Auflösung der Verfolgersicht im Fahrmodus', () => {
+  it('Profil mal Faktor, nie unter 1 und nie über dem Profil', () => {
+    expect(chaseCanvasRatio(1.5, 1)).toBe(1.5);
+    expect(chaseCanvasRatio(1.5, 0.75)).toBeCloseTo(1.125, 9);
+    expect(chaseCanvasRatio(1.5, 0.4)).toBe(1);
+    expect(chaseCanvasRatio(1, 0.5)).toBe(1);
+    expect(chaseCanvasRatio(1.25, 2)).toBe(1.25);
   });
 });

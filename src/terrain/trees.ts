@@ -1,6 +1,7 @@
 // Bäume: Standorte aus dem Seed und Schneisen unter Pisten und Liften, am Parkplatz und an seiner Anfahrtsstraße.
 // Reine Rechnung ohne Three.js, damit sie in Node testbar ist.
 import { HOTEL_DEPTH, HOTEL_WIDTH, hotelStage } from '../core/hotel';
+import { hashUnitNumber } from '../core/hash';
 import { hutClearingRadius } from '../core/huts';
 import { deriveSeed, createRng } from '../core/rng';
 import { accessRoadPoints, parkingBlocks, ROAD_WIDTH } from '../core/parking';
@@ -99,6 +100,39 @@ export function createForestDensity(terrain: Terrain, seed: number): (x: number,
   };
 }
 
+/**
+ * Junge Bäume und Einzelbäume (nur Darstellung und Hindernisse, keine Spielregel): Dort, wo der Wald licht wird (kleine Dichte), stehen
+ * dazwischen junge Bäume (`YOUNG_SCALE_MIN` bis `YOUNG_SCALE_MAX` der Größe), nach außen immer mehr: der Waldrand läuft in der Höhe aus statt als Kante
+ * (vorher waren alle Bäume 0,75- bis 1,35-fach). Einzelbäume stehen in der Matte hinter dem Übergangsstreifen bis `SOLITARY_MEADOW_END` m
+ * von der Baumgrenze und im Tal abseits der Gruppen. Alles aus `hashUnitNumber(Kandidaten-Id, Salz)`, also stabil und ohne neue Zufallszahlen
+ * aus dem Strom des Seeds (die bisherigen Standorte bleiben unverändert).
+ */
+export const YOUNG_SCALE_MIN = 0.28;
+export const YOUNG_SCALE_MAX = 0.55;
+/** Grundanteil junger Bäume mitten im Wald und zusätzlicher Anteil im lichten Saum. */
+const YOUNG_BASE_SHARE = 0.04;
+const YOUNG_FRINGE_SHARE = 0.55;
+/** Einzelbäume: Dichte je Kandidat in der Matte (hinter dem Streifen) und im Tal; Matte endet `SOLITARY_MEADOW_END` m oberhalb der Baumgrenze (waagerechter Abstand). */
+const SOLITARY_DENSITY = 0.018;
+export const SOLITARY_MEADOW_END = 330;
+/** Einzelbäume stehen nicht an Hängen steiler als dieses Gefälle. */
+const SOLITARY_MAX_SLOPE = 0.5;
+const SALT_YOUNG = 0x51a1;
+const SALT_SOLITARY = 0x51a2;
+
+/**
+ * Stehen an diesem Punkt (nur) Einzelbäume? Matte hinter dem Übergangsstreifen bis `SOLITARY_MEADOW_END` oder Tal; dort gibt es keine Walddichte,
+ * der Wald selbst bleibt auf den Streifen beschränkt (Wächter in `trees.test.ts`).
+ */
+export function isSolitarySpot(terrain: Terrain, x: number, z: number): boolean {
+  const zone = terrain.zoneAt(x, z);
+  if (terrain.slopeAt(x, z) > SOLITARY_MAX_SLOPE) return false;
+  if (zone === 'valley') return true;
+  if (zone !== 'meadow') return false;
+  const d = treeLineDistance(terrain, x, z);
+  return d >= FOREST_TRANSITION_WIDTH && d < SOLITARY_MEADOW_END;
+}
+
 /** Größenfaktor eines Baums an Höhe `h`: oben kleiner (wie bisher), in der Matte weiter kleiner bis `TRANSITION_MIN_SCALE`. */
 function treeSizeFactor(terrain: Terrain, x: number, z: number, h: number): number {
   const top = terrain.treeLine;
@@ -182,11 +216,25 @@ export class TreeField {
         const z = this.pz[k]!;
         this.alive[k] = 0;
         if (Math.hypot(x - arrival.x, z - arrival.z) < ARRIVAL_CLEARING) continue;
-        if (this.roll[k]! >= this.density(x, z)) continue;
+        const density = this.density(x, z);
+        let solitary = false;
+        if (this.roll[k]! >= density) {
+          // Kein Wald: höchstens ein Einzelbaum (feste Würfe aus der Id, nicht aus dem Strom des Seeds).
+          if (hashUnitNumber(k, SALT_SOLITARY) >= SOLITARY_DENSITY || !isSolitarySpot(this.terrain, x, z)) continue;
+          solitary = true;
+        }
         const h = this.terrain.heightAt(x, z);
         this.alive[k] = 1;
         this.height[k] = h;
-        this.scale[k] = (0.75 + 0.6 * this.sizeRoll[k]!) * treeSizeFactor(this.terrain, x, z, h);
+        let size = (solitary ? 0.7 + 0.5 * this.sizeRoll[k]! : 0.75 + 0.6 * this.sizeRoll[k]!) * treeSizeFactor(this.terrain, x, z, h);
+        // Junge Bäume: im lichten Saum (kleine Dichte) viele, im dichten Wald wenige; Einzelbäume nie.
+        if (!solitary) {
+          const fringe = 1 - smoothstep(0.1, 0.45, density);
+          if (hashUnitNumber(k, SALT_YOUNG) < YOUNG_BASE_SHARE + YOUNG_FRINGE_SHARE * fringe) {
+            size *= YOUNG_SCALE_MIN + (YOUNG_SCALE_MAX - YOUNG_SCALE_MIN) * hashUnitNumber(k, SALT_YOUNG + 1);
+          }
+        }
+        this.scale[k] = size;
       }
     }
   }

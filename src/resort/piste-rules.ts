@@ -20,8 +20,8 @@ export const PISTE_WIDTH = DEFAULT_PISTE_WIDTH;
 /** Wählbare Pistenbreiten (m). Die Kosten wachsen mit der Fläche: Preis × Breite / PISTE_WIDTH. */
 export const PISTE_WIDTHS: readonly number[] = [20, 30, 45, 60];
 // Ziehwege (schmale, flache Verbindungen) entfielen: Pisten dürfen seitdem fast waagerecht sein.
-/** Steilstes erlaubtes Gefälle einer Piste, über PISTE_SLOPE_WINDOW gemittelt (0.7 = 70 %). */
-export const PISTE_MAX_SLOPE = 0.7;
+// Keine Steilheitsgrenze für Pisten mehr: steile Pisten sind schwarz. Es gilt nur noch, was das Gelände
+// selbst erlaubt (bebaubar, kein Fels).
 /** Baukosten pro Meter Piste in Euro. */
 export const PISTE_COST_PER_METER = 60;
 /** Zuschlag pro Meter Piste im Wald (Rodung) in Euro. */
@@ -174,7 +174,7 @@ export function pisteCost(terrain: Terrain, points: readonly Vec2[], width: numb
 }
 
 /**
- * Prüfung je Abschnitt zwischen zwei Klickpunkten: nicht bebaubar, außerhalb, zu steil, bergauf.
+ * Prüfung je Abschnitt zwischen zwei Klickpunkten: nicht bebaubar, außerhalb, bergauf (keine Steilheitsgrenze).
  * `points` sind die (eingerasteten) Klickpunkte. Gibt je Abschnitt Gefälle und Schwierigkeit an.
  */
 export function pisteSegments(terrain: Terrain, points: readonly Vec2[], land?: LandState): PisteSegment[] {
@@ -204,7 +204,6 @@ export function pisteSegments(terrain: Terrain, points: readonly Vec2[], land?: 
     const bottom = samples.heights[i + window];
     const slope = top === undefined || bottom === undefined ? 0 : (top - bottom) / (window * samples.step);
     windowSlope.push(slope);
-    if (slope > PISTE_MAX_SLOPE) for (let k = i; k <= i + window; k++) mark(k, 'Zu steil');
   }
   const result: PisteSegment[] = [];
   let walked = 0;

@@ -5,7 +5,7 @@ import { createBenchSection } from './bench-panel';
 import { createCloseButton } from './close-button';
 import { icon } from './icons';
 import { isModalOpen, openModal } from './modal-stack';
-import { FIRST_PERSON_FOV_MAX, FIRST_PERSON_FOV_MIN, getSettings, RIDER_COLORS, updateSettings, type AntiAliasSetting, type Quality, type RiderColor, type ShadowSetting, type SnowfallSetting } from '../app/settings';
+import { FIRST_PERSON_FOV_MAX, FIRST_PERSON_FOV_MIN, getSettings, RIDER_COLORS, updateSettings, type AntiAliasSetting, type Quality, type RiderColor, type ShadowSetting, type SnowfallSetting, type WeatherSetting } from '../app/settings';
 
 const QUALITY_LABELS: Record<Quality, string> = { low: 'Niedrig', medium: 'Mittel', high: 'Hoch' };
 const QUALITY_HINTS: Record<Quality, string> = {
@@ -32,6 +32,11 @@ export const SNOWFALL_OPTIONS: readonly (readonly [SnowfallSetting, string])[] =
   ['off', 'Aus'],
   ['thin', 'Dünn'],
   ['dense', 'Dicht'],
+];
+
+export const WEATHER_OPTIONS: readonly (readonly [WeatherSetting, string])[] = [
+  ['changing', 'Wechselnd (sonnig, bewölkt, Schneefall)'],
+  ['sunny', 'Immer sonnig'],
 ];
 
 /** Zahnrad-Knopf „Einstellungen“ (Symbol mit Beschriftung für Hilfsmittel), öffnet das Fenster in `host`. */
@@ -193,6 +198,11 @@ export function showSettings(host: HTMLElement): Promise<void> {
       const shadows = optionSelect(SHADOW_OPTIONS, settings.shadowMode, (value) => updateSettings({ shadowMode: value }));
       const antiAlias = optionSelect(ANTI_ALIAS_OPTIONS, settings.antiAlias, (value) => updateSettings({ antiAlias: value }));
       const snowfall = optionSelect(SNOWFALL_OPTIONS, settings.snowfall, (value) => updateSettings({ snowfall: value }));
+      const weather = optionSelect(WEATHER_OPTIONS, settings.weather, (value) => updateSettings({ weather: value }));
+      const ambientOcclusion = checkbox(settings.ambientOcclusion, (value) => updateSettings({ ambientOcclusion: value }));
+      const bloom = checkbox(settings.bloom, (value) => updateSettings({ bloom: value }));
+      const skyEffects = checkbox(settings.skyEffects, (value) => updateSettings({ skyEffects: value }));
+      const motionBlur = checkbox(settings.motionBlur, (value) => updateSettings({ motionBlur: value }));
       const fps = checkbox(settings.showFps, (value) => updateSettings({ showFps: value }));
 
       // ---- Fahrmodus ----
@@ -230,10 +240,15 @@ export function showSettings(host: HTMLElement): Promise<void> {
         qualityRow,
         row('Schatten', shadows, 'Schatten von Bäumen, Liften und Hütten. Aus spart Rechenzeit; zwei Karten zeichnen nahe Schatten schärfer.'),
         row('Kantenglättung', antiAlias, 'Glättet gezackte Kanten. Aus spart Rechenzeit.'),
-        row('Schneefall', snowfall, 'Flocken im Fahrmodus. Alle Grafikschalter gelten sofort.'),
+        row('Schneefall', snowfall, 'Höchstzahl der Flocken im Fahrmodus; wie viele fallen, bestimmt das Wetter des Tages. Alle Grafikschalter gelten sofort.'),
+        row('Wetter', weather, 'Wetter je Tag, nur fürs Bild (Gäste und Geld bleiben gleich).'),
+        row('Morgennebel und Wolkenschatten', skyEffects, 'Talnebel bis etwa 10:30 und Schatten ziehender Wolken auf dem Hang.'),
+        row('Umgebungsverdeckung', ambientOcclusion, 'Weiche Kontaktschatten an Gebäuden, Bäumen und Stützen. Nur Qualität „Hoch“, kostet Rechenzeit.'),
+        row('Glanz auf Schnee', bloom, 'Leichtes Leuchten heller Flächen in der Sonne. Nur Qualität „Hoch“.'),
         row('Bildrate anzeigen', fps),
         driveHeading,
         row('Jackenfarbe', riderColor, 'Farbe des Skifahrers im Fahrmodus.'),
+        row('Bewegungsunschärfe', motionBlur, 'Leichte Unschärfe am Bildrand bei hohem Tempo. Nur Qualität „Hoch“.'),
         row('Sichtfeld Ich-Sicht', fpFov, 'Weitwinkel der Ich-Sicht (Taste C). Im Fahrmodus verstellt das Mausrad in der Ich-Sicht denselben Wert.', fpFovValue),
         bench.element,
       );

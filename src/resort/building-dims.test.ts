@@ -24,7 +24,7 @@ import { createFixtureTerrain } from '../core/testing/fixture';
 import type { Garage, Hut } from '../core/state';
 import { BUILDING_DISPLAY_SCALE, GARAGE_DISPLAY_SCALE } from '../rider/obstacle-tuning';
 import { structureObstacles } from '../rider/obstacles';
-import { createGarageResources, createGarageVisual } from './garage-render';
+import { createGarageResources, createGarageVisual, garageBayX } from './garage-render';
 import { createHutResources, createHutVisual } from './hut-render';
 
 function box(geometries: readonly THREE.BufferGeometry[]): THREE.Box3 {
@@ -103,13 +103,18 @@ describe('Gebäudemaße: eine Quelle, Modelle und Kollision stimmen überein', (
     expect(cat.max.x - cat.min.x).toBeCloseTo(CAT_BLADE_WIDTH, 6);
     expect(garageBayWidth()).toBeGreaterThanOrEqual(CAT_BLADE_WIDTH + 0.3);
     // Zwei Raupen nebeneinander (Torabstand) berühren sich nicht.
+    // (Inzwischen sind alle Tore und Raupen ein Mesh; die Stellplatz-Mitten liefert dieselbe Funktion, nach der es gebaut wird.)
+    const catXs = [0, 1, 2, 3].map((i) => garageBayX(i));
+    for (let i = 1; i < catXs.length; i++) expect((catXs[i] ?? 0) - (catXs[i - 1] ?? 0)).toBeGreaterThan(CAT_BLADE_WIDTH);
+    // Das zusammengesetzte Festteil reicht bei vier Raupen über alle vier Stellplätze.
     const garage: Garage = { id: 'g', name: 'G', position: { x: 0, z: 0 }, cats: 4, builtAt: 0 };
     const visual = createGarageVisual(garage, terrain, resources);
     visual.update(garage);
-    const bays = visual.group.children[2] as THREE.Group;
-    const catXs = bays.children.filter((c) => (c as THREE.Mesh).geometry === resources.cat).map((c) => c.position.x);
-    expect(catXs).toHaveLength(4);
-    for (let i = 1; i < catXs.length; i++) expect((catXs[i] ?? 0) - (catXs[i - 1] ?? 0)).toBeGreaterThan(CAT_BLADE_WIDTH);
+    const solid = (visual.group.children[2] as THREE.Group).children.find((c) => c.name === 'garage-bays-solid') as THREE.Mesh;
+    solid.geometry.computeBoundingBox();
+    const bounds = solid.geometry.boundingBox as THREE.Box3;
+    expect(bounds.min.x).toBeLessThan(garageBayX(0));
+    expect(bounds.max.x).toBeGreaterThan(garageBayX(3));
     visual.dispose();
     resources.dispose();
   });

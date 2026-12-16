@@ -3,6 +3,7 @@
 import type { GameState, SkillLevel } from '../core/state';
 import type { Terrain } from '../core/terrain';
 import type { FlowSeeds } from './flow-seeds';
+import type { NearGuests } from './guest-swing';
 
 /** Seilanker eines Sessels (Welt): der Aufhängepunkt am Seil, um den Fahrzeug und sitzende Gäste gemeinsam vergrößert werden. */
 export interface CableAnchor {
@@ -15,7 +16,7 @@ export interface CableAnchor {
  * Setzt eine Figur (stehend, bzw. mit `seated` sitzend mit Ursprung am Sitzpunkt) oder, weit weg, einen Punkt. Sitzende im Sessel
  * bekommen den Seilanker `anchor`: Sie werden wie das Fahrzeug um diesen Punkt mit demselben Faktor `k` vergrößert (`src/render/scale-by-distance.ts`: `k = scaleByDistance(Abstand des Ankers zur Kamera, Referenzabstand, min(GUEST_K_MAX, VEHICLE_K_MAX))`).
  */
-export type PutFigure = (x: number, y: number, z: number, heading: number, skill: SkillLevel, seated?: boolean, anchor?: CableAnchor) => void;
+export type PutFigure = (x: number, y: number, z: number, heading: number, skill: SkillLevel, seated?: boolean, anchor?: CableAnchor, lean?: number) => void;
 
 /** Was jeder Schritt braucht: Zustand (nur lesen), Gelände, Anzeigezeit und die Setz-Funktion. */
 export interface EmitContext {
@@ -35,6 +36,11 @@ export interface EmitContext {
   readonly near: (x: number, z: number) => boolean;
   /** Feste Werte der Strom-Figuren (W1L-f). */
   readonly seeds: FlowSeeds;
+  /**
+   * Schwünge der Gäste nahe dem Fahrer: gesetzt nur im Fahrmodus (`active`); `emitPistes` schwingt nahe Strom-Figuren aus und
+   * trägt die nächsten für Spur und Staub ein. Fehlt der Wert (Tests), gibt es keine Schwünge.
+   */
+  readonly swing?: NearGuests | null;
   /** Sitz des Fahrmodus-Spielers (Lift, Fahrzeug, Platz): dort wird kein Gast gezeichnet. */
   readonly playerSeat?: { readonly liftId: string; readonly carrier: number; readonly seat: number } | null;
 }

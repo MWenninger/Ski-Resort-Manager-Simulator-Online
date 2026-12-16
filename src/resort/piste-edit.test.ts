@@ -64,12 +64,12 @@ describe('Live-Prüfung je Abschnitt', () => {
     expect(quote.segments?.[0]?.slope).toBeCloseTo(0.3, 1);
   });
 
-  it('lehnt zu steile Abschnitte ab (über 70 %)', () => {
+  it('keine Steilheitsgrenze: 100 % Gefälle ist erlaubt und schwarz', () => {
     const steep = { ...createFixtureTerrain(), heightAt: (_x: number, z: number) => -z, slopeAt: () => 1 };
     const quote = evaluatePiste(steep, [], DOWN);
-    expect(quote.ok).toBe(false);
-    expect(quote.reason).toBe('Zu steil');
-    expect(quote.segments?.[0]?.ok).toBe(false);
+    expect(quote.ok).toBe(true);
+    expect(quote.difficulty).toBe('black');
+    expect(quote.segments?.[0]?.ok).toBe(true);
   });
 
   it('pisteSegments liefert für zu wenige Punkte nichts', () => {

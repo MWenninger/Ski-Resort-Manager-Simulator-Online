@@ -7,8 +7,12 @@ import {
   createPlantState,
   createPose,
   FALL_POSE,
+  LEAN_MAX,
   leanAngles,
   PLANT_DURATION,
+  PLANT_TOUCH,
+  plantMotion,
+  plantProgress,
   poseTargets,
   PUSH_POSE,
   RIDE_POSE,
@@ -17,6 +21,7 @@ import {
   smoothPose,
   STAND_POSE,
   TUCK_POSE,
+  turnMotion,
   updatePlant,
 } from './pose';
 
@@ -114,9 +119,73 @@ describe('Fahrerpose', () => {
     expect(slow.angulation).toBe(0);
     expect(fast.angulation).toBeCloseTo(0.6 * ANGULATION_SHARE, 9);
     expect(leanAngles(1.2, 20, RIDE_POSE).skiEdge).toBe(SKI_MAX_EDGE);
+    // Große Kantwinkel der Physik (seit 2.5.48 bis ~80°): die Figur kippt höchstens LEAN_MAX (~50°).
+    expect(leanAngles(1.12, 20, RIDE_POSE).incline).toBeCloseTo(LEAN_MAX, 9);
+    expect(leanAngles(-1.4, 30, RIDE_POSE).incline).toBeCloseTo(-LEAN_MAX, 9);
+    expect(LEAN_MAX).toBeLessThan(0.9);
     expect(leanAngles(-0.6, 20, RIDE_POSE).angulation).toBeLessThan(0);
     // Sitzen hebt alles auf; der Sturz legt die Figur zur Seite.
     expect(leanAngles(0.6, 20, SIT_POSE).incline).toBe(0);
     expect(Math.abs(leanAngles(0, 0, FALL_POSE).incline)).toBeGreaterThan(1);
   });
 });
+
+describe('Schwungbewegung (G-F)', () => {
+  it('geradeaus ohne Stockeinsatz: keine Zusatzbewegung', () => {
+    const m = turnMotion(0, 12, 0, RIDE_POSE);
+    expect(m.crouch).toBe(0);
+    expect(m.headYaw).toBeCloseTo(0, 12);
+    expect(m.lead).toBeCloseTo(0, 12);
+    expect(m.kneeIn).toBeCloseTo(0, 12);
+  });
+
+  it('Rechtsschwung: tiefer im Scheitel, Kopf nach rechts, rechter Ski vor, Knie nach rechts; links gespiegelt', () => {
+    const right = turnMotion(0.6, 14, 0, RIDE_POSE);
+    expect(right.crouch).toBeGreaterThan(0.15);
+    expect(right.headYaw).toBeLessThan(-0.2);
+    expect(right.lead).toBeGreaterThan(0.05);
+    expect(right.kneeIn).toBeGreaterThan(0.3);
+    const left = turnMotion(-0.6, 14, 0, RIDE_POSE);
+    expect(left.crouch).toBeCloseTo(right.crouch, 12);
+    expect(left.headYaw).toBeCloseTo(-right.headYaw, 12);
+    expect(left.lead).toBeCloseTo(-right.lead, 12);
+    expect(left.kneeIn).toBeCloseTo(-right.kneeIn, 12);
+    // Kopfdrehung begrenzt, langsam kein Hoch-Tief.
+    expect(Math.abs(turnMotion(1.2, 14, 0, RIDE_POSE).headYaw)).toBeLessThanOrEqual(0.38 + 1e-12);
+    expect(turnMotion(0.6, 2, 0, RIDE_POSE).crouch).toBe(0);
+  });
+
+  it('beim Umkanten (Stockeinsatz) streckt sich der Fahrer: weniger Beugung als ohne', () => {
+    expect(turnMotion(0.1, 14, 1, RIDE_POSE).crouch).toBeLessThan(turnMotion(0.1, 14, 0, RIDE_POSE).crouch);
+    expect(turnMotion(0, 14, 1, RIDE_POSE).crouch).toBeLessThan(0);
+  });
+
+  it('Sitzen, Sturz, Bremsen und Schieben heben die Bewegung auf; die Hocke nur das Hoch-Tief', () => {
+    for (const pose of [SIT_POSE, FALL_POSE, BRAKE_POSE, PUSH_POSE]) {
+      const m = turnMotion(0.6, 14, 1, pose);
+      expect(Math.abs(m.crouch)).toBe(0);
+      expect(Math.abs(m.headYaw)).toBe(0);
+      expect(Math.abs(m.lead)).toBe(0);
+    }
+    const tuck = turnMotion(0.6, 20, 1, TUCK_POSE);
+    expect(tuck.crouch).toBe(0);
+    expect(tuck.headYaw).toBeLessThan(0);
+  });
+
+  it('Stockeinsatz: Spitze schwingt bis PLANT_TOUCH vor und kehrt zurück, der Arm reicht in der Mitte am weitesten, an den Enden 0', () => {
+    expect(plantMotion(0)).toEqual({ shoulder: 0, elbow: 0, wrist: 0, abduct: 0 });
+    expect(plantMotion(1)).toEqual({ shoulder: 0, elbow: 0, wrist: 0, abduct: 0 });
+    expect(plantMotion(PLANT_TOUCH).wrist).toBeCloseTo(-1, 9);
+    expect(plantMotion(0.1).wrist).toBeGreaterThan(plantMotion(PLANT_TOUCH).wrist);
+    expect(plantMotion(0.8).wrist).toBeGreaterThan(plantMotion(PLANT_TOUCH).wrist);
+    expect(plantMotion(0.5).shoulder).toBeLessThan(plantMotion(0.2).shoulder);
+    expect(Math.abs(plantMotion(0.999).wrist)).toBeLessThan(0.01);
+    // Fortschritt aus dem Gedächtnis des Einsatzes.
+    const plant = createPlantState();
+    expect(plantProgress(plant)).toBe(1);
+    updatePlant(plant, 0.5, 10, 0.02, true);
+    updatePlant(plant, 0.5, 10, PLANT_DURATION / 2, true);
+    expect(plantProgress(plant)).toBeCloseTo(0.5, 9);
+  });
+});
+

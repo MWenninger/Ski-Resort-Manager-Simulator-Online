@@ -36,7 +36,8 @@ export const MODEL_TILE_SIZE = 400;
 export const MID_TILE_SIZE = 800;
 /** Meshes je Kachel und Stufe: je Baumart eines (Tanne, Fichte), Bildtafeln eines je Kachel. */
 export const MESHES_PER_TILE = 2;
-export const BILLBOARD_TILE_SIZE = 800;
+/** Bildtafel-Kacheln (G0: 1.200 statt 800 m, in der Ich-Sicht mit 125° Sichtfeld lagen 28 Kacheln im Bild; die fernen Bäume kosten dann etwa die Hälfte der Aufrufe). */
+export const BILLBOARD_TILE_SIZE = 1200;
 
 export interface TreeLodRanges {
   /** Ende der Nahzone der Vollmodelle: dort beginnt das innere Band. */

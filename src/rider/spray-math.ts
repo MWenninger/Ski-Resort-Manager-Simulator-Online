@@ -2,7 +2,7 @@
 // (nach vorn-außen), Carven (seitlich hinter dem Kantenski) und im Tiefschnee, Flug, Fall und Verblassen. Zufall deterministisch
 // über `hashUnitNumber` (`core/hash.ts`). Nichts wird je Bild zugeteilt (feste Puffer, vorbelegte Auslösungen). Auf Fels und Straße
 // entsteht kein Staub (`onSnow` des Aufrufers). Die Zeichnung (Punkte, weiche Scheibe als Textur) steht in `spray-render.ts`.
-import { clamp, clamp01 } from '../core/math';
+import { clamp, clamp01, smoothstep } from '../core/math';
 import { hashUnitNumber } from '../core/hash';
 import { riderSpeed, type RiderState } from './physics';
 import { skidTarget } from './ski-state';
@@ -25,6 +25,23 @@ export const SPRAY_INHERIT = 0.45;
 export const SPRAY_BASE_CAPACITY = 150;
 /** Höchstens so viele Partikel entstehen in einem Bild (Deckel gegen Sprünge der Bildzeit). */
 export const SPRAY_MAX_SPAWN_PER_FRAME = 40;
+
+/**
+ * Hartes Bremsen: ab `HARD_BRAKE_FROM` m/s wächst die Wucht bis `HARD_BRAKE_FULL` (weich dazwischen). Der Staubschwall wird dichter
+ * (`HARD_BRAKE_RATE` × Härte mehr Partikel), fliegt weiter und höher und bleibt länger in der Luft (Faktoren je Wert unten).
+ */
+export const HARD_BRAKE_FROM = 7;
+export const HARD_BRAKE_FULL = 16;
+export const HARD_BRAKE_RATE = 1;
+export const HARD_BRAKE_SIDE = 0.9;
+export const HARD_BRAKE_UP = 0.7;
+export const HARD_BRAKE_FORWARD = 0.5;
+export const HARD_BRAKE_LIFE = 0.5;
+
+/** Härte des Bremsens 0 … 1 aus dem Tempo (m/s); 0 unter `HARD_BRAKE_FROM`. */
+export function hardBrake(speed: number): number {
+  return smoothstep(HARD_BRAKE_FROM, HARD_BRAKE_FULL, speed);
+}
 
 /** Art der Auslösung. */
 export type SprayKind = 'brake' | 'carve' | 'powder';
@@ -63,7 +80,7 @@ export function sprayEmissionsInto(state: RiderState, out: SprayEmission[]): num
   if (!state.grounded) return 0;
   const speed = riderSpeed(state);
   let n = 0;
-  if (state.braking && speed > SPRAY_BRAKE_SPEED) n = put(out, n, 'brake', 50 + 6 * speed);
+  if (state.braking && speed > SPRAY_BRAKE_SPEED) n = put(out, n, 'brake', (50 + 6 * speed) * (1 + HARD_BRAKE_RATE * hardBrake(speed)));
   const edge = Math.abs(state.edge);
   if (edge > SPRAY_CARVE_EDGE && speed > SPRAY_CARVE_SPEED) {
     n = put(out, n, 'carve', (18 + 2 * speed + 40 * clamp01((edge - SPRAY_CARVE_EDGE) / 0.5)) * (1 + 0.8 * skidTarget(state)));
@@ -152,16 +169,20 @@ export class SprayPool {
     let along: number;
     let across: number;
     let lift: number;
+    let lifeScale = 1;
     if (kind === 'brake') {
       // Schleuderbremse (Ski quer): die Kanten schieben den Schnee talwärts (in Fahrtrichtung, mit dem Tempo kräftiger) und seitlich
       // heraus; er entsteht über die ganze Skilänge quer zur Fahrt (halbe Länge ~0,85 m).
+      // Hartes Bremsen: kräftiger, höher, weiter und länger als das normale Bremsen.
+      const hard = hardBrake(speed);
       side = a < 0.5 ? -1 : 1;
-      sideSpeed = 1.5 + 3 * b + 0.2 * speed;
-      up = 1.4 + 2.2 * c + 0.08 * speed;
-      alongSpeed = 1 + 0.22 * speed + 1.5 * d;
+      sideSpeed = (1.5 + 3 * b + 0.2 * speed) * (1 + HARD_BRAKE_SIDE * hard);
+      up = (1.4 + 2.2 * c + 0.08 * speed) * (1 + HARD_BRAKE_UP * hard);
+      alongSpeed = (1 + 0.22 * speed + 1.5 * d) * (1 + HARD_BRAKE_FORWARD * hard);
       along = 0.15 + 0.5 * d;
       across = side * (0.1 + 0.75 * c);
       lift = 0.12;
+      lifeScale = 1 + HARD_BRAKE_LIFE * hard;
     } else if (kind === 'carve') {
       // Kurve: Der Staub fliegt vom Kantenski, dem äußeren (bei Neigung nach rechts dem linken), seitlich nach außen und etwas zurück.
       side = state.edge > 0 ? -1 : 1;
@@ -188,7 +209,7 @@ export class SprayPool {
     this.vy[i] = state.vy * SPRAY_INHERIT + up;
     this.vz[i] = state.vz * SPRAY_INHERIT + rz * side * sideSpeed + fz * alongSpeed;
     this.age[i] = 0;
-    this.life[i] = SPRAY_LIFE_MIN + (SPRAY_LIFE_MAX - SPRAY_LIFE_MIN) * this.unit(4);
+    this.life[i] = (SPRAY_LIFE_MIN + (SPRAY_LIFE_MAX - SPRAY_LIFE_MIN) * this.unit(4)) * lifeScale;
   }
 
   /**

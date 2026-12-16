@@ -12,10 +12,20 @@ import type { Difficulty, GameState, Lift, Piste, Vec2 } from '../core/state';
 import type { Terrain } from '../core/terrain';
 import type { CameraGoal, DriveStart } from './view';
 
-export type GrafikPointName = 'drive-blue' | 'drive-red' | 'drive-offpiste' | 'drive-station' | 'strategy-near' | 'strategy-mid' | 'strategy-far';
+export type DriveBaseName = 'drive-blue' | 'drive-red' | 'drive-offpiste' | 'drive-station';
+/** Ich-Sicht-Varianten der vier Fahrmodus-Punkte (Plan plan-update-ipad.md): dieselbe Stelle, Kamera durch die Augen des Fahrers. */
+export type DriveEyeName = `${DriveBaseName}-eye`;
+export type GrafikPointName = DriveBaseName | DriveEyeName | 'strategy-near' | 'strategy-mid' | 'strategy-far';
 
-/** Namen in fester Reihenfolge. */
-export const GRAFIK_POINT_NAMES: readonly GrafikPointName[] = ['drive-blue', 'drive-red', 'drive-offpiste', 'drive-station', 'strategy-near', 'strategy-mid', 'strategy-far'];
+/** Die vier Fahrmodus-Punkte (Verfolgersicht) in fester Reihenfolge. */
+export const DRIVE_POINT_NAMES: readonly DriveBaseName[] = ['drive-blue', 'drive-red', 'drive-offpiste', 'drive-station'];
+/** Ich-Sicht-Namen (gleiche Reihenfolge wie `DRIVE_POINT_NAMES`). */
+export const DRIVE_EYE_POINT_NAMES: readonly DriveEyeName[] = ['drive-blue-eye', 'drive-red-eye', 'drive-offpiste-eye', 'drive-station-eye'];
+/** Namen in fester Reihenfolge: Fahrmodus (Verfolger), Fahrmodus (Ich-Sicht), Strategie. */
+export const GRAFIK_POINT_NAMES: readonly GrafikPointName[] = [...DRIVE_POINT_NAMES, ...DRIVE_EYE_POINT_NAMES, 'strategy-near', 'strategy-mid', 'strategy-far'];
+
+/** Gehört der Punkt zur Ich-Sicht? */
+export const isEyePoint = (name: string): name is DriveEyeName => name.endsWith('-eye');
 
 /** Abstand der Kamera zur ersten Talstation in den Strategie-Punkten (m). */
 export const STRATEGY_NEAR_DISTANCE = 80;
@@ -27,6 +37,8 @@ export const OFFPISTE_GAP = 30;
 export interface GrafikPoint {
   readonly name: GrafikPointName;
   readonly mode: 'drive' | 'strategy';
+  /** Nur Fahrmodus: Ich-Sicht (Taste C) statt Verfolgersicht. */
+  readonly eye?: boolean;
   readonly ok: boolean;
   /** Warum der Punkt fehlt (nur bei `ok: false`). */
   readonly reason?: string;
@@ -158,9 +170,9 @@ export function resortBounds(state: GameState): { x0: number; z0: number; x1: nu
   };
 }
 
-const missing = (name: GrafikPointName, mode: 'drive' | 'strategy', reason: string): GrafikPoint => ({ name, mode, ok: false, reason });
+const missing = (name: GrafikPointName, mode: 'drive' | 'strategy', reason: string): GrafikPoint => ({ name, mode, ok: false, reason, ...(isEyePoint(name) ? { eye: true } : {}) });
 
-/** Alle sieben Punkte für den Spielstand (immer in der Reihenfolge von `GRAFIK_POINT_NAMES`). Strategie-Punkte laufen durch `clampRig`. */
+/** Alle Punkte für den Spielstand (immer in der Reihenfolge von `GRAFIK_POINT_NAMES`). Strategie-Punkte laufen durch `clampRig`; die Ich-Sicht-Punkte teilen Ort und Blickrichtung mit ihrem Verfolger-Punkt. */
 export function grafikPoints(state: GameState, terrain: Terrain): GrafikPoint[] {
   const out: GrafikPoint[] = [];
 
@@ -202,6 +214,13 @@ export function grafikPoints(state: GameState, terrain: Terrain): GrafikPoint[] 
       ok: true,
       rig: clampRig(terrain, { x: (bounds.x0 + bounds.x1) / 2, z: (bounds.z0 + bounds.z1) / 2, distance, yaw: 0, pitchBias: 0 }),
     });
+  }
+
+  // Ich-Sicht-Varianten: gleicher Startpunkt wie der Verfolger-Punkt, nur die Sicht ist eine andere.
+  for (const base of DRIVE_POINT_NAMES) {
+    const chase = out.find((point) => point.name === base);
+    const name: DriveEyeName = `${base}-eye`;
+    out.push(chase?.ok ? { ...chase, name, eye: true } : missing(name, 'drive', chase?.reason ?? 'nicht berechnet'));
   }
 
   // Feste Reihenfolge unabhängig vom Ableitungsweg.

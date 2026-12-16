@@ -1,12 +1,27 @@
 // Licht und Himmel: sonniger Wintertag. Warmes Sonnenlicht auf kühlem Schnee, Schatten nur
 // im Umkreis des Blickpunkts (die Schattenkarte folgt der Kamera, sonst wäre sie bei 4 km Karte unscharf).
 import * as THREE from 'three';
-import { CLOSE_SECONDS, OPEN_SECONDS, secondsOfDay } from '../core/day';
+import { CLOSE_SECONDS, dayNumber, OPEN_SECONDS, secondsOfDay } from '../core/day';
 import type { Terrain } from '../core/terrain';
-import { installAtmosphere, updateAtmosphere, updateSky } from '../render/atmosphere';
+import { installAtmosphere, updateAtmosphere, updateSky, updateWeatherAtmosphere } from '../render/atmosphere';
 import { cloudOffset, skyDetailFor } from '../render/sky-model';
+import { forcedWeather, setCurrentWeather } from '../render/weather';
+import {
+  MORNING_FOG_DENSITY,
+  MORNING_FOG_HEIGHT,
+  morningFogAmount,
+  morningFogStrength,
+  stepWeatherLook,
+  WEATHER_LOOKS,
+  weatherForDay,
+  weatherLookForDay,
+  type WeatherKind,
+  type WeatherLook,
+} from '../render/weather-model';
 import {
   daylightAt,
+  weatherDaylight,
+  type WeatherLight,
   NEAR_CASCADE_DEPTH,
   NEAR_CASCADE_FADE,
   NEAR_CASCADE_LEAD,
@@ -95,9 +110,18 @@ const SUN_HAZE_LOW = new THREE.Color(0xffcfa0);
 const SKY_LOW = new THREE.Color(0x9cc8f0);
 const ZENITH_HIGH = new THREE.Color(0x3f86d0);
 const ZENITH_LOW = new THREE.Color(0x5a8cc8);
+/** G5: Farben unter geschlossener Wolkendecke (Dunst, Himmel knapp über dem Dunst, Zenit): helles, leicht kühles Grau. */
+const OVERCAST_HAZE = new THREE.Color(0xd3d9e0);
+const OVERCAST_SKY_LOW = new THREE.Color(0xcdd3db);
+const OVERCAST_ZENITH = new THREE.Color(0xa9b3bf);
 
-/** Sonnenstand und Lichtfarben zum Anteil `f` des Skitags (rein, ohne Szene). */
-export function sunAt(f: number, out: SunState): SunState {
+const SUNNY: WeatherLight = { sun: 1, sky: 1, gray: 0 };
+
+/**
+ * Sonnenstand und Lichtfarben zum Anteil `f` des Skitags (rein, ohne Szene). `weather`: Faktoren des Wetters auf Licht und
+ * Farben; ohne Angabe sonnig (unverändert wie vor G5).
+ */
+export function sunAt(f: number, out: SunState, weather: WeatherLight = SUNNY): SunState {
   // Höhe: Sinusbogen über den Tag; Tiefe der Sonne `low` = 1 an den Rändern, 0 mittags.
   const arc = Math.sin(Math.PI * f);
   const low = 1 - arc;
@@ -105,7 +129,7 @@ export function sunAt(f: number, out: SunState): SunState {
   const azimuth = (SUN_AZIMUTH_MORNING + (SUN_AZIMUTH_EVENING - SUN_AZIMUTH_MORNING) * f) * DEG;
   out.direction.set(Math.cos(elevation) * Math.sin(azimuth), Math.sin(elevation), Math.cos(elevation) * Math.cos(azimuth)).normalize();
   // Lichtfarben und Stärken aus `lighting-model.ts` (linear, wie `THREE.Color` intern rechnet).
-  const light = daylightAt(f);
+  const light = weatherDaylight(daylightAt(f), weather);
   out.sunColor.setRGB(light.sunColor[0], light.sunColor[1], light.sunColor[2]);
   out.sunIntensity = light.sunIntensity;
   out.skyColor.setRGB(light.skyColor[0], light.skyColor[1], light.skyColor[2]);
@@ -115,6 +139,13 @@ export function sunAt(f: number, out: SunState): SunState {
   out.sunHaze.copy(SUN_HAZE_HIGH).lerp(SUN_HAZE_LOW, low);
   out.skyLow.copy(SKY_LOW);
   out.zenith.copy(ZENITH_HIGH).lerp(ZENITH_LOW, low);
+  const gray = Math.min(1, Math.max(0, weather.gray));
+  if (gray > 0) {
+    out.haze.lerp(OVERCAST_HAZE, gray);
+    out.sunHaze.lerp(OVERCAST_HAZE, gray);
+    out.skyLow.lerp(OVERCAST_SKY_LOW, gray);
+    out.zenith.lerp(OVERCAST_ZENITH, gray);
+  }
   return out;
 }
 
@@ -175,7 +206,22 @@ export interface Lighting {
   dispose(): void;
 }
 
-export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer, terrain: Terrain, camera: THREE.Camera): Lighting {
+/**
+ * Wetter des Tags: erzwungen (Dev-Haken `__weather`), „immer sonnig“ oder fest aus Seed und Tagesnummer. Das Aussehen trägt den
+ * Morgennebel-Faktor des Tags.
+ */
+export function weatherTarget(seed: number, time: number, alwaysSunny: boolean, forced: WeatherKind | null): { kind: WeatherKind; look: WeatherLook } {
+  const day = dayNumber(time);
+  if (forced) {
+    const look = { ...WEATHER_LOOKS[forced] };
+    look.morningFog *= morningFogStrength(seed, day);
+    return { kind: forced, look };
+  }
+  return { kind: alwaysSunny ? 'sunny' : weatherForDay(seed, day), look: weatherLookForDay(seed, day, alwaysSunny) };
+}
+
+/** `seed`: Seed der Welt (Wetter je Tag). */
+export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer, terrain: Terrain, camera: THREE.Camera, seed = 0): Lighting {
   const cascadesReady = installCascadeShadowChunk();
   if (!cascadesReady) console.warn('Schattenkaskaden: Stelle im Shader-Baustein nicht gefunden, nur eine Schattenkarte.');
   // Rückfall hinter der Kuppel: die Dunstfarbe des Tages. `scene.fog` bleibt leer (Nebel kommt aus dem Baustein).
@@ -207,8 +253,12 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
   /** Anzeigezeit der Wolken (s, Summe der Bildzeiten; keine Uhr): der Wind schiebt sie gemächlich weiter, auch in der Pause. */
   let cloudSeconds = 0;
   let skyDetail = 1;
-  const applySun = (f: number): void => {
-    sunAt(f, sunState);
+  /** Gezeigtes Wetter: gleitet zum Wetter des Tags (`stepWeatherLook`), damit der Nachtsprung nicht springt. */
+  let weatherShown: WeatherLook | null = null;
+  let goal: { kind: WeatherKind; look: WeatherLook } = { kind: 'sunny', look: WEATHER_LOOKS.sunny };
+  let goalKey = '';
+  const applySun = (f: number, weather: WeatherLight): void => {
+    sunAt(f, sunState, weather);
     sun.color.copy(sunState.sunColor);
     sun.intensity = sunState.sunIntensity;
     hemisphere.color.copy(sunState.skyColor);
@@ -297,10 +347,27 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     update(time, frameSeconds, riderX = null, riderZ = null) {
       const target = dayFraction(time);
       shownFraction = shownFraction < 0 ? target : shownFraction + (target - shownFraction) * (1 - Math.exp(-frameSeconds * 2));
-      applySun(shownFraction);
+      // Ziel nur neu rechnen, wenn sich Tag, Schalter oder Dev-Wetter ändern (keine Objekte je Bild).
+      const alwaysSunny = getSettings().weather === 'sunny';
+      const forced = forcedWeather();
+      const key = `${dayNumber(time)}|${alwaysSunny ? 1 : 0}|${forced ?? ''}`;
+      if (key !== goalKey) {
+        goal = weatherTarget(seed, time, alwaysSunny, forced);
+        goalKey = key;
+      }
+      weatherShown = weatherShown ? stepWeatherLook(weatherShown, goal.look, frameSeconds) : { ...goal.look };
+      setCurrentWeather(goal.kind, weatherShown);
+      applySun(shownFraction, weatherShown);
       cloudSeconds += Math.max(0, frameSeconds);
       const [cloudX, cloudZ] = cloudOffset(cloudSeconds);
-      updateSky(skyDetail, cloudX, cloudZ);
+      updateSky(skyDetail, cloudX, cloudZ, weatherShown.cloudCover);
+      // Talnebel am Morgen (8:30 dicht, bis 10:30 aufgelöst) und Wetterdunst, beide ohne Landgrenze. Die Uhrzeit kommt aus dem
+      // geglätteten Tagesanteil (wie das Licht), damit der Nebel beim Nachtsprung einblendet statt in einem Bild zu erscheinen.
+      // Schalter „Morgennebel und Wolkenschatten“ aus: beides 0.
+      const skyEffects = getSettings().skyEffects;
+      const shownClock = OPEN_SECONDS + shownFraction * (CLOSE_SECONDS - OPEN_SECONDS);
+      const morning = skyEffects ? MORNING_FOG_DENSITY * weatherShown.morningFog * morningFogAmount(shownClock) : 0;
+      updateWeatherAtmosphere(morning, MORNING_FOG_HEIGHT, weatherShown.mist, weatherShown.mistHeight, skyEffects ? weatherShown.cloudShadow : 0, weatherShown.shadowCover, 1 - weatherShown.gray);
       dome.position.copy(camera.position);
       if (!shadowsOn) {
         sun.position.copy(direction).multiplyScalar(terrain.depth);
@@ -347,6 +414,10 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     },
     dispose() {
       offSettings();
+      // Gemeinsame Werte zurück auf sonnig ohne Morgennebel (die Uniforms gelten global).
+      updateWeatherAtmosphere(0, MORNING_FOG_HEIGHT, 0, WEATHER_LOOKS.sunny.mistHeight, 0);
+      updateSky(skyDetail, 0, 0);
+      setCurrentWeather('sunny', WEATHER_LOOKS.sunny);
       scene.remove(hemisphere, sun, sun.target, near, near.target, dome);
       dome.geometry.dispose();
       (dome.material as THREE.Material).dispose();

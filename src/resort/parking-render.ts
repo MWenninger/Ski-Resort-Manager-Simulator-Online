@@ -165,15 +165,24 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
   let surface: THREE.Mesh | null = null;
   let marking: THREE.Mesh | null = null;
   let decor: THREE.Mesh | null = null;
-  /** Autos je Parkblock (Zelle): zwei Instanz-Meshes, je Bild ist höchstens eines sichtbar (W1L-c). */
+  /**
+   * Autos je Parkblock (Zelle): ein Instanz-Mesh für das volle Modell (nur sichtbar, solange die Zelle nah ist, W1L-c) und die
+   * Matrizen und Farben der Quader-Instanzen. Die Quader aller fernen Zellen zeichnet EIN Sammelmesh (`carsFar`, G0: ein
+   * Zeichenaufruf statt einem je Parkblock).
+   */
   interface CarCellMeshes {
     readonly cell: CarCell;
     readonly box: Box3Like;
     readonly near: THREE.InstancedMesh;
-    readonly far: THREE.InstancedMesh;
+    /** Matrizen (16 je Auto) und Farben (3 je Auto) der Stellplätze der Zelle, Quelle für das Sammelmesh. */
+    readonly matrices: Float32Array;
+    readonly colors: Float32Array;
     level: CarDetail;
   }
   let carCellMeshes: CarCellMeshes[] = [];
+  /** Sammelmesh der Quader aller fernen Zellen (null ohne Autos); Kennung des Inhalts in `carsFarKey`. */
+  let carsFar: THREE.InstancedMesh | null = null;
+  let carsFarKey = '';
   /** Letzter Kamerastandort aus `setViewpoint` (null: noch keiner, alle Autos fern). */
   let viewpoint: THREE.Vector3 | null = null;
   let nearRange = qualityProfile(getSettings().quality).carNearRange;
@@ -192,13 +201,30 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
 
   /** Setzt je Zelle Anzahl und sichtbare Stufe (billig: höchstens 20 Zellen, keine Geometrie). */
   const applyCarCells = (): void => {
+    let key = '';
     for (const entry of carCellMeshes) {
       const visible = visibleInCell(entry.cell, shownCars);
       entry.near.count = visible;
-      entry.far.count = visible;
       entry.near.visible = visible > 0 && entry.level === 'near';
-      entry.far.visible = visible > 0 && entry.level === 'far';
+      if (visible > 0 && entry.level === 'far') key += `${entry.cell.first}:${visible},`;
     }
+    // Sammelmesh der Quader nur neu füllen, wenn sich die Menge der fernen Autos ändert (Belegung oder Stufenwechsel einer Zelle).
+    if (!carsFar || key === carsFarKey) return;
+    carsFarKey = key;
+    const matrices = carsFar.instanceMatrix.array as Float32Array;
+    const colors = carsFar.instanceColor?.array as Float32Array | undefined;
+    let count = 0;
+    for (const entry of carCellMeshes) {
+      const visible = visibleInCell(entry.cell, shownCars);
+      if (visible === 0 || entry.level !== 'far') continue;
+      matrices.set(entry.matrices.subarray(0, visible * 16), count * 16);
+      colors?.set(entry.colors.subarray(0, visible * 3), count * 3);
+      count += visible;
+    }
+    carsFar.count = count;
+    carsFar.visible = count > 0;
+    carsFar.instanceMatrix.needsUpdate = true;
+    if (carsFar.instanceColor) carsFar.instanceColor.needsUpdate = true;
   };
 
   /** Wählt je Zelle die Stufe nach Abstand zum Kamerastandort (ohne Standort: überall fern). */
@@ -211,12 +237,16 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
 
   const removeCars = (): void => {
     for (const entry of carCellMeshes) {
-      for (const mesh of [entry.near, entry.far]) {
-        mesh.removeFromParent();
-        mesh.dispose();
-      }
+      entry.near.removeFromParent();
+      entry.near.dispose();
     }
     carCellMeshes = [];
+    if (carsFar) {
+      carsFar.removeFromParent();
+      carsFar.dispose();
+      carsFar = null;
+    }
+    carsFarKey = '';
   };
 
   const removeMeshes = (): void => {
@@ -261,13 +291,15 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
     group.add(traffic);
     trafficColors = false;
 
-    // Autos: je Parkblock zwei Instanz-Meshes (volles Modell und Quader) mit fester Begrenzungskugel, damit der Sichtkegel je Zelle aussortiert.
+    // Autos: je Parkblock ein Instanz-Mesh für das volle Modell mit fester Begrenzungskugel (der Sichtkegel sortiert je Zelle aus);
+    // die Quader aller Zellen zeichnet ein gemeinsames Sammelmesh.
     removeCars();
-    for (const cell of carCells(parking)) {
+    const cells = carCells(parking);
+    const total = cells.reduce((sum, cell) => sum + cell.count, 0);
+    const everything = new THREE.Box3();
+    for (const cell of cells) {
       const near = new THREE.InstancedMesh(carGeometry, carMaterial, cell.count);
-      const far = new THREE.InstancedMesh(carBoxGeometry, carMaterial, cell.count);
       near.name = 'parking-cars';
-      far.name = 'parking-cars-far';
       let y0 = Infinity;
       let y1 = -Infinity;
       cell.slots.forEach((slot, k) => {
@@ -276,21 +308,37 @@ export function createParkingVisual(parent: THREE.Object3D, terrain: Terrain): P
         y1 = Math.max(y1, y);
         matrix.makeTranslation(slot.x, y, slot.z);
         const hex = CAR_COLORS[(cell.first + k) % CAR_COLORS.length] ?? 0xffffff;
-        for (const mesh of [near, far]) {
-          mesh.setMatrixAt(k, matrix);
-          mesh.setColorAt(k, color.setHex(hex));
-        }
+        near.setMatrixAt(k, matrix);
+        near.setColorAt(k, color.setHex(hex));
       });
       const box: Box3Like = { x0: cell.rect.x0, x1: cell.rect.x1, y0, y1: y1 + carHeight, z0: cell.rect.z0, z1: cell.rect.z1 };
-      const sphere = boxSphere(box);
-      for (const mesh of [near, far]) {
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        mesh.boundingSphere = sphere.clone();
-        mesh.visible = false;
-        group.add(mesh);
-      }
-      carCellMeshes.push({ cell, box, near, far, level: 'far' });
+      everything.expandByPoint(position.set(box.x0, box.y0, box.z0)).expandByPoint(position.set(box.x1, box.y1, box.z1));
+      near.instanceMatrix.needsUpdate = true;
+      if (near.instanceColor) near.instanceColor.needsUpdate = true;
+      near.boundingSphere = boxSphere(box);
+      near.visible = false;
+      group.add(near);
+      carCellMeshes.push({
+        cell,
+        box,
+        near,
+        matrices: Float32Array.from(near.instanceMatrix.array as Float32Array),
+        colors: Float32Array.from((near.instanceColor?.array as Float32Array | undefined) ?? []),
+        level: 'far',
+      });
+    }
+    if (total > 0) {
+      const far = new THREE.InstancedMesh(carBoxGeometry, carMaterial, total);
+      far.name = 'parking-cars-far';
+      // Farben einmal anlegen (das Sammelmesh bekommt sie beim Füllen aus den Zellen).
+      far.setColorAt(0, color.setHex(0xffffff));
+      far.count = 0;
+      far.visible = false;
+      // Feste Kugel um alle Zellen: ein Aufruf, kein Culling je Zelle.
+      far.boundingSphere = everything.getBoundingSphere(new THREE.Sphere());
+      far.boundingSphere.radius += 1;
+      group.add(far);
+      carsFar = far;
     }
     // Nach dem Neuaufbau sofort die Stufe zum letzten Standort wählen (sonst bis zum nächsten `setViewpoint` alle fern).
     if (viewpoint) applyCarDetail();

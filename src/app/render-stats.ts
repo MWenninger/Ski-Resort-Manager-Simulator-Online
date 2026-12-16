@@ -123,7 +123,7 @@ function isDrawable(node: NodeInfo): boolean {
 }
 
 /** Schlüsselt den Szenenbaum nach Gruppen auf. `root` ist die Szene selbst (ihr Name gehört nicht zum Pfad). */
-export function summarizeScene(root: NodeInfo): SceneBreakdown {
+export function summarizeScene(root: NodeInfo, topCount: number = TOP_OBJECTS): SceneBreakdown {
   const groups = new Map<string, GroupStat>();
   const total = emptyStat();
   const objects: ObjectStat[] = [];
@@ -159,6 +159,6 @@ export function summarizeScene(root: NodeInfo): SceneBreakdown {
   const sorted = [...groups.entries()].sort((a, b) => b[1].triangles - a[1].triangles || a[0].localeCompare(b[0]));
   const top = objects
     .sort((a, b) => Number(b.drawn) - Number(a.drawn) || b.triangles - a.triangles || a.path.localeCompare(b.path))
-    .slice(0, TOP_OBJECTS);
+    .slice(0, topCount);
   return { groups: Object.fromEntries(sorted), total, top, hiddenNodes };
 }

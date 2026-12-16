@@ -1,9 +1,15 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Quality } from '../app/settings';
+import { setCurrentWeather } from '../render/weather';
+import { WEATHER_LOOKS } from '../render/weather-model';
 import { createSnowfall } from './snowfall-render';
 
 describe('Schneefall (Zeichnung ohne GPU)', () => {
+  // die Stufe gibt den Höchstwert, das Wetter den Anteil; die Tests laufen an einem Schneetag.
+  beforeEach(() => setCurrentWeather('snow', WEATHER_LOOKS.snow));
+  afterEach(() => setCurrentWeather('sunny', WEATHER_LOOKS.sunny));
+
   it('hängt Punkte an die Szene, dispose nimmt sie heraus; ohne Update unsichtbar', () => {
     const scene = new THREE.Scene();
     const snow = createSnowfall(scene, () => 'high');
@@ -29,6 +35,20 @@ describe('Schneefall (Zeichnung ohne GPU)', () => {
     expect(snow.flakeCount()).toBe(0);
     expect(snow.points.visible).toBe(false);
     expect(scene.children.length).toBe(1);
+  });
+
+  it('das Wetter nimmt einen Anteil der Stufe: sonnig keine Flocken, bewölkt ein Viertel', () => {
+    const scene = new THREE.Scene();
+    const snow = createSnowfall(scene, () => 'high');
+    snow.setVisible(true);
+    setCurrentWeather('sunny', WEATHER_LOOKS.sunny);
+    snow.update(1 / 60);
+    expect(snow.flakeCount()).toBe(0);
+    expect(snow.points.visible).toBe(false);
+    setCurrentWeather('cloudy', WEATHER_LOOKS.cloudy);
+    snow.update(1 / 60);
+    expect(snow.flakeCount()).toBe(Math.round(1500 * WEATHER_LOOKS.cloudy.snowfall));
+    snow.dispose();
   });
 
   it('setVisible(false) blendet aus, ein erst wieder bei Dichte > 0', () => {

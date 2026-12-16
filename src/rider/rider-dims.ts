@@ -19,11 +19,17 @@ export const SKI_X = 0.12;
 
 // --- Oberkörper ---
 export const SHOULDER_X = 0.2;
-export const SHOULDER_Y = 0.43;
+/** Schultergelenk über der Beckenmitte (G-F: 3 cm tiefer als vorher, die Schulterkugel steht nicht mehr über die Trapez-Schräge). */
+export const SHOULDER_Y = 0.4;
 export const UPPER_ARM = 0.28;
 export const FOREARM = 0.26;
 /** Halsansatz über der Taille (Ursprung des Kopfes im Rumpf). */
 export const HEAD_Y = 0.5;
+/**
+ * Augenpunkt der Ich-Sicht im Kopfknochen (Entwurfsmaß; Kopfmitte bei y 0,14, Brille 0,137 bis 0,197): auf Augenhöhe hinter dem
+ * Glas. Der Kopf (mit Helm, Brille, Schlauchtuch und Kragen) ist in der Ich-Sicht ausgeblendet; Rumpf, Arme, Stöcke und Ski bleiben.
+ */
+export const FP_EYE_LOCAL = { x: 0, y: 0.155, z: 0.09 } as const;
 /**
  * Hüfthöhe sitzend über dem Ursprung. Der Ursprung der sitzenden Figur liegt an der Unterkante des Gesäßes (Hüfte minus
  * `THIGH_RADIUS` ≈ 0): der Aufrufer (`lift-ride.ts`, `RIDER_SEAT_SINK`) setzt ihn auf das Polster.

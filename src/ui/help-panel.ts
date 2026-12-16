@@ -124,7 +124,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       ['Karte', '{M} oder ein Klick auf die Minikarte öffnet die große Karte, das Spiel hält solange an. Mausrad zoomt, Ziehen verschiebt, ein Klick auf Lift oder Piste zeigt Infos. {M} oder {Escape} schließt sie; die Minikarte zoomt mit {+} und {−}'],
       ['Pause', '{Leertaste} hält die Welt an und führt sie wieder weiter'],
       ['Kamera', 'Maus ziehen dreht und neigt die Kamera, Mausrad ändert den Abstand. {C} wechselt in die Ich-Sicht und zurück (auch im Lift)'],
-      ['Zurück', '{Escape} führt zurück ins Bauen; um 16:30 geht es von selbst zurück. Die Welt läuft beim Fahren in Echtzeit'],
+      ['Zurück', 'Der Knopf „Zurück zum Bauen“ oben rechts oder {Escape} führt zurück ins Bauen; um 16:30 geht es von selbst zurück. Die Welt läuft beim Fahren in Echtzeit'],
     ],
   },
   {
@@ -150,6 +150,14 @@ export function createHelpButton(host: HTMLElement): HTMLButtonElement {
     void showHelp(host);
   });
   return button;
+}
+
+/** Neustart der Einführung, solange ein Spiel läuft (setzt `intro.ts`); null = kein Spiel, kein Knopf. */
+let introRestart: (() => void) | null = null;
+
+/** Meldet, wie die Einführung neu startet (null beim Verlassen des Spiels). */
+export function setIntroRestart(restart: (() => void) | null): void {
+  introRestart = restart;
 }
 
 /** Zeigt das Hilfefenster modal; Escape oder „×“ beendet es. */
@@ -197,6 +205,18 @@ export function showHelp(host: HTMLElement): Promise<void> {
           }
           box.append(list);
         }
+      }
+      const restart = introRestart;
+      if (restart) {
+        const again = document.createElement('button');
+        again.type = 'button';
+        again.className = 'btn';
+        again.textContent = 'Einführung neu starten';
+        again.addEventListener('click', () => {
+          close(undefined);
+          restart();
+        });
+        box.append(again);
       }
       box.prepend(createCloseButton(() => close(undefined)));
     },

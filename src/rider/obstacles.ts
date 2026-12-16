@@ -44,7 +44,7 @@ import {
   TREE_TRUNK_RADIUS,
 } from './obstacle-tuning';
 
-/** Kreis-Hindernis (derzeit nur in Tests und Sonderfällen; Stützen sind Rechtecke). Bäume liegen im Raster und haben kein Objekt. */
+/** Kreis-Hindernis (Felsbrocken über `setRocks`, sonst Tests und Sonderfälle; Stützen sind Rechtecke). Bäume liegen im Raster und haben kein Objekt. */
 export interface CircleObstacle {
   readonly kind: 'circle';
   readonly x: number;
@@ -294,6 +294,9 @@ export class ObstacleField {
   private cellTrees = new Int32Array(0);
   private structures: StructureBox[] = [];
   private cars: StructureBox[] = [];
+  /** Pistenausstattung (Schilder, Wegweiser, Netze); wie die Autos ein eigener Satz, damit er sich unabhängig ändert. */
+  private gear: StructureBox[] = [];
+  private rocks: StructureBox[] = [];
   private lastStructureKey: string | null = null;
   /** Wie viele Autos gerade stehen (Stellplätze `0 … parkedCars − 1`); ohne Meldung keines (`obstacle-source-render.ts` meldet je Bild). */
   private parkedCars = 0;
@@ -316,6 +319,16 @@ export class ObstacleField {
   /** Die Gebäude- und Anlagen-Hindernisse (nur lesen; ohne Autos). */
   get structureList(): readonly Obstacle[] {
     return this.structures.map((s) => s.obstacle);
+  }
+
+  /** Anzahl der Hindernisse der Pistenausstattung. */
+  get gearCount(): number {
+    return this.gear.length;
+  }
+
+  /** Anzahl der Felsbrocken-Hindernisse (nur die um den Fahrer, siehe `obstacle-source-render.ts`). */
+  get rockCount(): number {
+    return this.rocks.length;
   }
 
   /** Anzahl der Auto-Hindernisse (alle Stellplätze, belegt oder nicht). */
@@ -390,6 +403,18 @@ export class ObstacleField {
     this.rebuildGrid();
   }
 
+  /** Setzt die Hindernisse der Pistenausstattung (Rechtecke ohne `slot`); gilt, bis ein neuer Satz gesetzt wird. */
+  setGear(gear: readonly RectObstacle[]): void {
+    this.gear = gear.map(boxOf);
+    this.rebuildGrid();
+  }
+
+  /** Setzt die Felsbrocken-Hindernisse (Kreise); gilt, bis ein neuer Satz gesetzt wird. */
+  setRocks(rocks: readonly CircleObstacle[]): void {
+    this.rocks = rocks.map(boxOf);
+    this.rebuildGrid();
+  }
+
   /** Baut Gebäude und Anlagen neu auf, wenn sich `structureKey` geändert hat. Gibt zurück, ob neu gebaut wurde. */
   refreshStructures(world: ObstacleWorld, terrain: Terrain): boolean {
     const key = structureKey(world, terrain);
@@ -402,7 +427,7 @@ export class ObstacleField {
 
   /** Baut das Raster über Bauten und Autos neu auf (Zählsortierung: Einträge je berührter Zelle). */
   private rebuildGrid(): void {
-    const all = [...this.structures, ...this.cars];
+    const all = [...this.structures, ...this.cars, ...this.gear, ...this.rocks];
     this.all = all;
     this.stamp = new Int32Array(all.length);
     this.queryId = 0;

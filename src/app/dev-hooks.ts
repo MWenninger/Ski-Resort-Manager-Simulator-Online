@@ -3,10 +3,15 @@
 //
 // In der Browser-Konsole:
 //   __renderStats()                  Zeichenaufrufe, Dreiecke, Speicher des LETZTEN Bildes plus Aufschlüsselung der Szene nach Gruppen
-//   __grafik.points()                die sieben festen Kamerapunkte (aus dem aktuellen Spielstand)
-//   __grafik.go('drive-blue')        Punkt einstellen (Fahrmodus über `drive.enter`, Strategie über die Bau-Kamera)
+//   __grafik.points()                die elf festen Kamerapunkte (aus dem aktuellen Spielstand): vier Fahrmodus-Punkte in Verfolgersicht,
+//                                    dieselben vier mit Suffix `-eye` in Ich-Sicht, drei Strategie-Punkte
+//   __grafik.go('drive-blue')        Punkt einstellen (Fahrmodus über `drive.enter`, Strategie über die Bau-Kamera); die Sicht der Fahrmodus-Punkte
+//                                    (Ich-Sicht bei `-eye`) stellt erst `await __grafik.goSettled(name)` ein: es wartet Bilder ab und sendet
+//                                    dafür die Taste C (der Fahrmodus merkt sich die Sicht über das Aussteigen hinweg)
 //   __grafik.look({ x, z, distance, yaw, pitchBias })  Bau-Kamera frei setzen
+//   __grafik.driveAt(x, z, heading)  Fahrmodus an beliebiger Stelle starten (z. B. über der Baumgrenze: Felsen ansehen)
 //   __grafik.ramp()                  Fahrmodus mitten auf der Rampe der Talstation des ersten Sessellifts (Einsteigen mit E prüfen)
+//   __grafik.objects('gebaeude', 40) gezeichnete Einzelobjekte einer Gruppe (Pfad, Instanzen, Dreiecke), um Aufrufe zuzuordnen
 //   await __grafik.waitFrames(2)     auf neue Bilder warten (die Software-Darstellung der Agenten liefert nur 1 bis 4 Bilder/s)
 //   await __grafik.measureAll()      alle Punkte nacheinander: einstellen, 2 Bilder warten, Statistik lesen
 //   await __grafik.checkBudget()     Budget-Wächter: misst alle Punkte, gibt eine Tabelle (Punkt, Dreiecke, Aufrufe, Urteil) zurück
@@ -21,11 +26,12 @@ import { queueZoneLayout } from '../core/queue-zone';
 import { stationFrame, toWorld } from '../core/station-frame';
 import { firstChairLift, grafikPoints, GRAFIK_POINT_NAMES, type GrafikPoint, type GrafikPointName } from './grafik-points';
 import { checkBudget as evaluateBudget, describeViolation, RENDER_BUDGETS, budgetModeOf, type BudgetViolation } from './render-budget';
-import { summarizeScene, type NodeInfo, type NodeKind, type SceneBreakdown } from './render-stats';
+import { summarizeScene, type NodeInfo, type NodeKind, type ObjectStat, type SceneBreakdown } from './render-stats';
 import type { CameraGoal, ViewContext } from './view';
 
-/** Standardzahl der Bilder, die nach dem Einstellen eines Punkts abgewartet werden. */
+/** Standardzahl der Bilder, die nach dem Einstellen eines Punkts abgewartet werden; im Fahrmodus mehr (Auflösungsregler, Kamera- und Lichtglättung laufen erst ein). */
 const SETTLE_FRAMES = 2;
+const SETTLE_FRAMES_DRIVE = 4;
 /** Abfrage-Takt beim Warten auf neue Bilder (ms) und größte Zahl der Abfragen (Uhr ist in dieser Datei nicht erlaubt: Architekturregel R5). */
 const WAIT_POLL_MS = 40;
 const WAIT_MAX_POLLS = 1500;
@@ -102,13 +108,19 @@ export function describeObject(object: THREE.Object3D, frustum: THREE.Frustum): 
   };
 }
 
+/** Sichtkegel der Kamera (für `describeObject`). */
+function cameraFrustum(camera: THREE.Camera): THREE.Frustum {
+  const frustum = new THREE.Frustum();
+  camera.updateMatrixWorld();
+  frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  return frustum;
+}
+
 /** Liest `renderer.info` des zuletzt gezeichneten Bildes (Standard `autoReset`: gelesen wird zwischen zwei Bildern) und schlüsselt die Szene auf. */
 export function collectRenderStats(ctx: ViewContext): RenderStats {
   const { renderer, scene, camera, drive, game } = ctx;
   const info = renderer.info;
-  const frustum = new THREE.Frustum();
-  camera.updateMatrixWorld();
-  frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const frustum = cameraFrustum(camera);
   const size = renderer.getSize(new THREE.Vector2());
   return {
     frame: info.render.frame,
@@ -124,14 +136,28 @@ export function collectRenderStats(ctx: ViewContext): RenderStats {
   };
 }
 
+interface GoResult {
+  ok: boolean;
+  reason?: string;
+  point?: GrafikPoint;
+}
+
 interface GrafikApi {
   points(): GrafikPoint[];
   names: readonly GrafikPointName[];
-  go(name: string): { ok: boolean; reason?: string; point?: GrafikPoint };
+  go(name: string): GoResult;
+  /** Wie `go`, stellt bei Fahrmodus-Punkten zusätzlich die Sicht ein (Ich-Sicht für `-eye`, sonst Verfolgersicht) und wartet dafür einige Bilder. */
+  goSettled(name: string): Promise<GoResult>;
   /** Bau-Kamera frei setzen (Prüfen beliebiger Stellen, z. B. einer Mittelstation). */
   look(goal: CameraGoal): boolean;
+  /** Fahrmodus an beliebiger Stelle starten (Blickrichtung `heading` im Bogenmaß). */
+  driveAt(x: number, z: number, heading?: number): void;
   /** Fahrmodus mitten auf der Rampe der Talstation des ersten Sessellifts, Blick zur Wand (Einsteigen mit E prüfen). */
   ramp(): boolean;
+  /** Gezeichnete Einzelobjekte (nach Dreiecken), optional nur einer Gruppe (`'gebaeude'`, `'parkplatz'` …): Pfad, Instanzen, Dreiecke, gezeichnet. */
+  objects(group?: string, count?: number): readonly ObjectStat[];
+  /** Die Szene selbst (zum Nachsehen in der Konsole, z. B. welche Objekte einer Gruppe im Bild liegen). */
+  scene(): THREE.Scene;
   waitFrames(count?: number): Promise<number>;
   measureAll(names?: readonly string[], frames?: number): Promise<GrafikMeasurement[]>;
   checkBudget(names?: readonly string[], frames?: number): Promise<BudgetReport>;
@@ -153,6 +179,21 @@ export function installDevHooks(ctx: ViewContext, frames?: FrameProfile, imageFr
   const currentFrame = imageFrame ?? ((): number => ctx.renderer.info.render.frame);
   const stats = (): RenderStats => collectRenderStats(ctx);
 
+  /**
+   * Ich-Sicht an oder aus stellen, ohne `rider/` anzufassen: Die Sicht merkt sich der Fahrmodus über das Aus- und Einsteigen hinweg
+   * (`lastChase`), darum wird nach dem Einstieg das echte Ergebnis gelesen (`drive.eyeView`, vom Fahrmodus je Bild gesetzt) und bei
+   * Abweichung die Taste C gesendet (dieselbe Eingabe wie vom Spieler).
+   */
+  const ensureEyeView = async (on: boolean): Promise<boolean> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await waitFrames(1);
+      if (ctx.drive.eyeView === on) return true;
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC', bubbles: true }));
+    }
+    await waitFrames(1);
+    return ctx.drive.eyeView === on;
+  };
+
   const go: GrafikApi['go'] = (name) => {
     const point = grafikPoints(ctx.game.state, ctx.terrain).find((p) => p.name === name);
     if (!point) return { ok: false, reason: `unbekannter Punkt „${name}“ (gültig: ${GRAFIK_POINT_NAMES.join(', ')})` };
@@ -163,6 +204,14 @@ export function installDevHooks(ctx: ViewContext, frames?: FrameProfile, imageFr
     if (point.mode === 'drive' && point.drive) ctx.drive.enter(point.drive);
     else if (point.rig && !ctx.cameraJump.jump(point.rig)) return { ok: false, reason: 'keine Bau-Kamera angemeldet', point };
     return { ok: true, point };
+  };
+
+  const goSettled: GrafikApi['goSettled'] = async (name) => {
+    const result = go(name);
+    const point = result.point;
+    if (!result.ok || !point || point.mode !== 'drive') return result;
+    if (!(await ensureEyeView(point.eye === true))) return { ok: false, reason: `Sicht (${point.eye ? 'Ich-Sicht' : 'Verfolgersicht'}) ließ sich nicht einstellen`, point };
+    return result;
   };
 
   const look: GrafikApi['look'] = (goal) => {
@@ -196,15 +245,15 @@ export function installDevHooks(ctx: ViewContext, frames?: FrameProfile, imageFr
       poll();
     });
 
-  const measureAll: GrafikApi['measureAll'] = async (names, frames = SETTLE_FRAMES) => {
+  const measureAll: GrafikApi['measureAll'] = async (names, frames) => {
     const out: GrafikMeasurement[] = [];
     for (const name of names ?? GRAFIK_POINT_NAMES) {
-      const result = go(name);
+      const result = await goSettled(name);
       if (!result.ok || !result.point) {
         if (result.point) out.push({ point: result.point, stats: null });
         continue;
       }
-      await waitFrames(frames);
+      await waitFrames(frames ?? (result.point.mode === 'drive' ? SETTLE_FRAMES_DRIVE : SETTLE_FRAMES));
       out.push({ point: result.point, stats: stats() });
     }
     return out;
@@ -230,7 +279,17 @@ export function installDevHooks(ctx: ViewContext, frames?: FrameProfile, imageFr
     return { rows, violations };
   };
 
-  const api: GrafikApi = { points: () => grafikPoints(ctx.game.state, ctx.terrain), names: GRAFIK_POINT_NAMES, go, look, ramp, waitFrames, measureAll, checkBudget };
+  const objects: GrafikApi['objects'] = (group, count = 60) =>
+    summarizeScene(describeObject(ctx.scene, cameraFrustum(ctx.camera)), Number.MAX_SAFE_INTEGER)
+      .top.filter((object) => object.drawn && (group === undefined || object.group === group))
+      .slice(0, count);
+
+  const driveAt: GrafikApi['driveAt'] = (x, z, heading = 0) => {
+    ctx.drive.exit();
+    ctx.tools.set('none');
+    ctx.drive.enter({ x, z, heading });
+  };
+  const api: GrafikApi = { points: () => grafikPoints(ctx.game.state, ctx.terrain), names: GRAFIK_POINT_NAMES, go, goSettled, look, driveAt, ramp, scene: () => ctx.scene, objects, waitFrames, measureAll, checkBudget };
   win.__renderStats = stats;
   win.__grafik = api;
   const frameStats: FrameStatsFn | undefined = frames ? Object.assign(() => frames.summary(), { reset: () => frames.reset() }) : undefined;

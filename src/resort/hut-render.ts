@@ -12,7 +12,10 @@ import { HUT_DOOR_GAP, HUT_SCALE, LODGE_BENCH_DZ, LODGE_DEPTH, LODGE_PORCH_CENTE
 import { hutMaxLevel } from '../core/huts';
 import { buildSummitFar, buildSummitRestaurant, type HutGeometry } from './hut-models';
 import { buildingRadius } from './building-lod';
-import { buildFarShell, createBuildingLod, type BuildingLod } from './building-far-render';
+import { LODGE_CHIMNEY_BASE, LODGE_CHIMNEY_Z, LODGE_LOG_HEIGHT, LODGE_STONE_HEIGHT, lodgeChimneyXs, spread } from './chimney-spots';
+import { lodgeDetails } from './hut-detail';
+import { addTerraceDetails } from './hut-detail-render';
+import { buildFarShell, createBuildingLod, FarBatch, type BuildingLod } from './building-far-render';
 import { PartBuilder } from '../render/parts-render';
 import { addFlagPole, addGabledRoof, addGables, BUILDING_COLORS, FOUNDATION_DEPTH, vec as v, windowOn as kitWindowOn, type WindowOptions } from '../render/building-kit';
 import { createSurfaceMaterial, createUnlitSurfaceMaterial } from '../render/surface-material';
@@ -20,8 +23,8 @@ import { createSurfaceMaterial, createUnlitSurfaceMaterial } from '../render/sur
 // Entwurfsmaße (Breiten, Tiefe, Veranda, Skala) stehen einmal in `core/building-dims.ts` und gelten auch für die Hindernisse des Fahrmodus.
 export { HUT_SCALE, LODGE_WIDTHS };
 const DEPTH = LODGE_DEPTH;
-const STONE_HEIGHT = 2.9;
-const LOG_HEIGHT = 2.7;
+const STONE_HEIGHT = LODGE_STONE_HEIGHT;
+const LOG_HEIGHT = LODGE_LOG_HEIGHT;
 const WALL_TOP = STONE_HEIGHT + LOG_HEIGHT;
 const OVERHANG = 1.5;
 const ROOF_RISE = 2.1;
@@ -57,6 +60,8 @@ function levelOf(type: HutType, level: number): number {
 export interface HutPart {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.Material;
+  /** Leuchtende Fensterflächen: werfen keinen Schatten (G0: ein Aufruf weniger je Hütte im Schattenlauf). */
+  readonly glow?: boolean;
 }
 
 /** Geometrien und Materialien der Hütten. Die Geometrie je Typ entsteht beim ersten Bedarf. */
@@ -65,17 +70,16 @@ export interface HutResources {
   partsFor(type: HutType, level?: number): readonly HutPart[];
   /** Fernstufe: Kasten mit Dach in denselben Maßen, ein Teil mit demselben Material wie die Nahstufe (kein Schatten). */
   farFor(type: HutType, level?: number): HutPart;
+  /** Sammelmesh aller fernen Hütten (ein Zeichenaufruf); die Ansicht hängt `farBatch.mesh` in die Szene und ruft `farBatch.flush()` je Bild. */
+  readonly farBatch: FarBatch;
+  /** Unbeleuchtetes Material der Fensterscheiben aller Hütten; sein Farbfaktor dämpft das Licht am Tag (`window-light.ts`). */
+  readonly glowMaterial: THREE.MeshBasicMaterial;
   dispose(): void;
 }
 
 /** Fenster der Berghütte (Chalet-Ausführung mit Querstrebe, Fensterbank und Beschlägen an den Läden). */
 function windowOn(solid: PartBuilder, glow: PartBuilder, face: number, along: number, y: number, offset: number, w: number, h: number, options: Omit<WindowOptions, 'detail'>): void {
   kitWindowOn(solid, glow, face, along, y, offset, w, h, { ...options, detail: true });
-}
-
-/** Gleichmäßig verteilte Werte von `from` bis `to` (n ≥ 1). */
-function spread(from: number, to: number, n: number): number[] {
-  return Array.from({ length: n }, (_, i) => (n === 1 ? from : from + ((to - from) * i) / (n - 1)));
 }
 
 /** Berghütte der Stufe `level`: je Stufe um 4 m breiter, dazu mehr Fenster, Kamine, Tische und Stützen. */
@@ -127,13 +131,14 @@ function buildLodge(level: number): HutGeometry {
   addGables(solid, { width: logWidth, span: logDepth, rise: ROOF_RISE, wallTop: WALL_TOP }, COLOR.log);
   addGabledRoof(solid, { width, halfDepth: hd, overhang: OVERHANG, rise: ROOF_RISE, wallTop: WALL_TOP, thickness: ROOF_THICKNESS });
 
-  // Zwei Steinkamine auf der Rückseite des Daches.
-  for (const cx of spread(-width * 0.32, width * 0.35, level + 1)) {
-    const base = WALL_TOP + 1.0;
-    solid.box(v(cx, base + 1.5, -1.2), v(1.0, 3.4, 1.0), 0, COLOR.stone);
-    solid.box(v(cx, base + 3.3, -1.2), v(1.3, 0.3, 1.3), 0, COLOR.stoneDark);
-    solid.box(v(cx, base + 3.5, -1.2), v(1.0, 0.18, 1.0), 0, COLOR.snow);
-    for (let i = 0; i < 6; i++) solid.box(v(cx, base + 0.2 + i * 0.55, -1.2), v(1.08, 0.06, 1.08), 0, COLOR.stoneDark);
+  // Steinkamine auf der Rückseite des Daches (Lage aus `chimney-spots.ts`, dort steigt auch der Rauch auf).
+  for (const cx of lodgeChimneyXs(width, level)) {
+    const base = LODGE_CHIMNEY_BASE;
+    const cz = LODGE_CHIMNEY_Z;
+    solid.box(v(cx, base + 1.5, cz), v(1.0, 3.4, 1.0), 0, COLOR.stone);
+    solid.box(v(cx, base + 3.3, cz), v(1.3, 0.3, 1.3), 0, COLOR.stoneDark);
+    solid.box(v(cx, base + 3.5, cz), v(1.0, 0.18, 1.0), 0, COLOR.snow);
+    for (let i = 0; i < 6; i++) solid.box(v(cx, base + 0.2 + i * 0.55, cz), v(1.08, 0.06, 1.08), 0, COLOR.stoneDark);
   }
 
   // Fenster: Erdgeschoss (Stein) mit Läden und Blumenkästen, Obergeschoss (Holz) ebenso; Seiten und Rückseite schlichter.
@@ -213,6 +218,9 @@ function buildLodge(level: number): HutGeometry {
     }
   });
 
+  // Liegestühle mit Sonnenschirm an den Enden der Veranda und Skiständer neben dem Haus (nur in der nahen Stufe).
+  addTerraceDetails(solid, lodgeDetails(level));
+
   // Fahnenmast am rechten Ende der Veranda, rot-weiß-rote Fahne.
   addFlagPole(solid, v(hw + 1.3, 0, hd - 0.5), WALL_TOP + 3.3, WALL_TOP + 2.8);
 
@@ -263,7 +271,10 @@ export function createHutResources(): HutResources {
   const glowMaterial = createUnlitSurfaceMaterial({ vertexColors: true });
   const built = new Map<string, { parts: HutPart[]; geometries: THREE.BufferGeometry[] }>();
   const farBuilt = new Map<string, HutPart>();
+  const farBatch = new FarBatch('hut-far-batch', body);
   return {
+    farBatch,
+    glowMaterial,
     farFor(type, level = 1) {
       const stage = levelOf(type, level);
       const key = `${type}:${stage}`;
@@ -283,7 +294,7 @@ export function createHutResources(): HutResources {
         entry = {
           parts: [
             { geometry: solid, material: body },
-            { geometry: glow, material: glowMaterial },
+            { geometry: glow, material: glowMaterial, glow: true },
           ],
           geometries: [solid, glow],
         };
@@ -296,6 +307,7 @@ export function createHutResources(): HutResources {
       built.clear();
       for (const part of farBuilt.values()) part.geometry.dispose();
       farBuilt.clear();
+      farBatch.dispose();
       body.dispose();
       glowMaterial.dispose();
     },
@@ -315,18 +327,23 @@ export function createHutVisual(hut: Hut, terrain: Terrain, resources: HutResour
   const group = new THREE.Group();
   group.name = `hut-${hut.id}`;
   const level = levelOf(hut.type, hut.level);
-  for (const part of resources.partsFor(hut.type, level)) group.add(new THREE.Mesh(part.geometry, part.material));
+  for (const part of resources.partsFor(hut.type, level)) {
+    const mesh = new THREE.Mesh(part.geometry, part.material);
+    if (part.glow) mesh.userData.noShadow = true;
+    group.add(mesh);
+  }
   group.position.set(hut.position.x, terrain.heightAt(hut.position.x, hut.position.z), hut.position.z);
   group.scale.setScalar(HUT_SCALE);
   group.rotation.y = hut.rotation ?? 0;
   const bounds = lodgeBounds(hut.type, level);
   const far = resources.farFor(hut.type, level);
-  const lod: BuildingLod = createBuildingLod(group, far.material, bounds.radius, bounds.centerY, far.geometry);
+  const lod: BuildingLod = createBuildingLod(group, resources.farBatch, bounds.radius, bounds.centerY, far.geometry);
   return {
     group,
     level,
     setViewpoint: lod.setViewpoint,
     dispose() {
+      lod.dispose();
       group.removeFromParent();
     },
   };

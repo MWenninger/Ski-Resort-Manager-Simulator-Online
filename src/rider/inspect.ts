@@ -103,7 +103,7 @@ export interface KeyHint {
 
 /** Kompakte Tastenzeile des Fahrmodus (in dieser Reihenfolge); sie blendet sich nach kurzer Fahrzeit aus. */
 export const RIDER_KEYS: readonly KeyHint[] = [
-  { key: 'Esc', text: 'zurück' },
+  { key: 'Esc', text: 'zurück (oder Knopf oben rechts)' },
   { key: 'S', text: 'bremsen' },
   { key: 'W', text: 'Hocke/Stöcke' },
   { key: 'E', text: 'Lift' },

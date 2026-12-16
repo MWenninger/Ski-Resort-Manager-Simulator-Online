@@ -5,7 +5,8 @@ import { nodeFs } from '../testing/node';
 import { createGlassMaterial, createSurfaceMaterial, createUnlitSurfaceMaterial, decalOffset } from './surface-material';
 
 /** Dateien in src/resort, die ein Material selbst anlegen dürfen (Bedienoberfläche ohne Dunst, siehe atmosphere-coverage.test.ts). */
-const OWN_MATERIAL = new Set(['village-render.ts']);
+// Eigene Materialien mit Grund: Dorfzone (Umriss), Kaminrauch (Punkte mit eigenem Shader, ruft installAtmosphere selbst).
+const OWN_MATERIAL = new Set(['village-render.ts', 'chimney-smoke-render.ts']);
 
 describe('Materialfabrik', () => {
   const baseline = new THREE.MeshLambertMaterial().onBeforeCompile.toString();

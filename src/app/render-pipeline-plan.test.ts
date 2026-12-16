@@ -1,7 +1,7 @@
 // Bildweg W1a: Durchgänge je Qualitätsstufe und Wächter, dass der Bildweg (WebGL) nur in der Sitzung angelegt wird.
 import { describe, expect, it } from 'vitest';
 import { listFiles, readText } from '../testing/node';
-import { renderPlanFor, TONE_MAPPING_EXPOSURE } from './render-pipeline-plan';
+import { renderPlanFor, samePasses, TONE_MAPPING_EXPOSURE } from './render-pipeline-plan';
 import { QUALITIES } from './settings';
 
 describe('Bildweg je Qualitätsstufe', () => {
@@ -55,5 +55,34 @@ describe('Bildweg nur im Browser', () => {
       .filter((path) => /from '\.\/render-pipeline'|from '\.\.\/app\/render-pipeline'/.test(readText(path)))
       .map((path) => path.replace(/^src\//, ''));
     expect(importers).toEqual(['app/session.ts']);
+  });
+});
+
+describe('Nachbearbeitung im Bildweg', () => {
+  const all = { ambientOcclusion: true, bloom: true, motionBlur: true };
+
+  it('ohne Nachbearbeitung bleibt jede Stufe wie bisher', () => {
+    expect(renderPlanFor('high').passes).toEqual(['scene', 'output', 'smaa']);
+    expect(renderPlanFor('high').post).toEqual({ ambientOcclusion: false, bloom: false, motionBlur: false });
+  });
+
+  it('hoch mit allem: Szene → Verdeckung → Glanz → Mischen → OutputPass → SMAA (höchstens 9 Vollbild-Zeichnungen, davon 4 in halber bzw. Viertelauflösung)', () => {
+    const plan = renderPlanFor('high', undefined, all);
+    expect(plan.passes).toEqual(['scene', 'ao', 'bloom', 'combine', 'output', 'smaa']);
+    expect(plan.fullscreenDraws).toBe(9);
+  });
+
+  it('Standard auf „hoch“ (Glanz und Unschärfe): ein Mischdurchgang und drei kleine Glanz-Durchgänge', () => {
+    const plan = renderPlanFor('high', undefined, { ambientOcclusion: false, bloom: true, motionBlur: true });
+    expect(plan.passes).toEqual(['scene', 'bloom', 'combine', 'output', 'smaa']);
+    expect(plan.fullscreenDraws).toBe(8);
+  });
+
+  it('Nachbearbeitung erzwingt den Composer (auch ohne Kantenglättung), Mischen vor dem OutputPass', () => {
+    const plan = renderPlanFor('high', 'none', { ambientOcclusion: false, bloom: false, motionBlur: true });
+    expect(plan.composer).toBe(true);
+    expect(plan.passes).toEqual(['scene', 'combine', 'output']);
+    expect(samePasses(plan, renderPlanFor('high', 'none', { ambientOcclusion: false, bloom: false, motionBlur: true }))).toBe(true);
+    expect(samePasses(plan, renderPlanFor('high', 'none', all))).toBe(false);
   });
 });

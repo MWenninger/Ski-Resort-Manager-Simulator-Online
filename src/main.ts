@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import { createMemoryStore, loadGame, type KeyValueStore } from './core/save';
 import { installClickSound } from './app/click-sound';
-import { isTouchOnlyDevice, readDeviceSignals, showTouchOnlyNotice } from './app/device-check';
+import { isTablet, isTouchOnlyDevice, readDeviceSignals, showTouchOnlyNotice } from './app/device-check';
+import { installTouchGestures } from './app/touch-gestures';
 import { showDialog } from './app/dialog';
 import { mountainName } from './app/format';
-import { getSettings, onSettingsChange, qualityProfile } from './app/settings';
+import { getSettings, hasStoredSettings, onSettingsChange, qualityProfile, updateSettings } from './app/settings';
 import { showMainMenu } from './app/menu';
 import { createNewGameState } from './app/sim-setup';
 import { runSession, type SessionOptions } from './app/session';
@@ -120,6 +121,10 @@ async function main(): Promise<never> {
   }
 }
 
+// iPad: Kneifen zoomt die Kamera statt der Seite; beim ersten Start Grafikstufe „mittel“.
+const signals = readDeviceSignals();
+if (isTablet(signals) && !hasStoredSettings()) updateSettings({ quality: 'medium' });
+installTouchGestures(canvas);
 // Handy und Tablet ohne Maus: Hinweis statt Spiel (mit „Trotzdem versuchen“ als Ausweg).
-if (isTouchOnlyDevice(readDeviceSignals())) showTouchOnlyNotice(uiHost, () => void main());
+if (isTouchOnlyDevice(signals)) showTouchOnlyNotice(uiHost, () => void main());
 else void main();

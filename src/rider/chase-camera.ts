@@ -3,7 +3,7 @@
 // bleibt, wie man es eingestellt hat (keine Rückkehr hinter die Figur). Im Lift sitzt die Kamera tiefer und
 // schaut die Liftlinie hinauf, nach unten darf man sie dort bis unter den Sitz ziehen. Winkel wie in der Physik: 0 = +x,
 // π/2 = +z (Blickrichtung der Kamera).
-import { clamp } from '../core/math';
+import { clamp, smoothstep } from '../core/math';
 import type { HeightSampler, Vec3 } from './surface';
 import { TUCK_TOP_SPEED } from './tuning';
 
@@ -282,12 +282,14 @@ export function verticalFov(horizontalDeg: number, aspect: number): number {
 /** Mausrad in der Ich-Sicht: Grad Sichtfeld je Bildpunkt (nach unten = weiter). */
 export const FP_FOV_PER_PIXEL = 0.05;
 
-/** Taste C: zwischen Verfolger- und Ich-Sicht wechseln; die Ich-Sicht beginnt mit Blick nach vorn. Gibt den neuen Zustand zurück. */
+/**
+ * Taste C: zwischen Verfolger- und Ich-Sicht wechseln. Beide Ansichten behalten ihre eigene Einstellung (Drehung, Höhenwinkel,
+ * Abstand bzw. Blick der Ich-Sicht), nichts springt auf die Grundstellung zurück. Nur der Augenpunkt rastet
+ * neu ein. Gibt den neuen Zustand zurück.
+ */
 export function toggleFirstPerson(chase: ChaseState): boolean {
   chase.firstPerson = !chase.firstPerson;
   if (chase.firstPerson) {
-    chase.fpYaw = 0;
-    chase.fpPitch = 0;
     chase.fpEye = null;
     chase.fpEyeRest = null;
   }
@@ -429,6 +431,22 @@ export function firstPersonDrawnOffset(chase: ChaseState, rider: ChaseTarget): V
   return fromBodyFrame(drawn, rider.heading);
 }
 
+/** Höhenwinkel der Ich-Sicht (rad, negativ = nach unten): Grundneigung + Gelände + Hocke − Ziehen, begrenzt. */
+export function firstPersonPitch(chase: ChaseState, seated: boolean): number {
+  const base = seated ? FP_BASE_PITCH_SEATED : FP_BASE_PITCH;
+  return clamp(base + chase.fpSlope + FP_TUCK_LIFT * clamp(chase.fpTuck, 0, 1) - chase.fpPitch, FP_MIN_PITCH, FP_MAX_PITCH);
+}
+
+/**
+ * Nackenbeugung der Ich-Sicht (m, Weltmaß, nach vorn in Blickrichtung der Figur): beim Blick nach unten wandert das Auge vor die Brust,
+ * wie wenn man den Kopf senkt. Ohne sie liegt das Auge im Stand hinter der Brustvorderseite und sieht von oben auf Schultern und
+ * Brust, deren Vorderseite die nahe Ebene aufschneidet (man sah durch die Figur, Beine, Schuhe und Ski fehlten; Fehler 2.5.41).
+ */
+export const FP_NECK_FORWARD = 0.24;
+export function firstPersonNeckForward(pitch: number): number {
+  return FP_NECK_FORWARD * smoothstep(-0.35, -1.0, pitch);
+}
+
 /**
  * Kamerapose der Ich-Sicht: am geglätteten Augenpunkt, Blick in die geglättete Richtung plus Umsehen per Maus, Neigung = Grundneigung
  * + Gelände − Ziehen (nach unten gezogen = nach unten), dazu der Rollwinkel. Nie unter dem Gelände.
@@ -440,8 +458,7 @@ export function firstPersonPose(chase: ChaseState, rider: ChaseTarget, heightAt:
   const eyeX = rider.x + offset.x;
   const eyeZ = rider.z + offset.z;
   const eyeY = Math.max(rider.y + offset.y, heightAt(eyeX, eyeZ) + MIN_GROUND_CLEARANCE);
-  const base = seated ? FP_BASE_PITCH_SEATED : FP_BASE_PITCH;
-  const pitch = clamp(base + chase.fpSlope + FP_TUCK_LIFT * clamp(chase.fpTuck, 0, 1) - chase.fpPitch, FP_MIN_PITCH, FP_MAX_PITCH);
+  const pitch = firstPersonPitch(chase, seated);
   const reach = 10;
   return {
     position: { x: eyeX, y: eyeY, z: eyeZ },

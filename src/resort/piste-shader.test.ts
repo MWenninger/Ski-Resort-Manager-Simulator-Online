@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PISTE_ATTRIBUTES,
   PISTE_COLOR_GLSL,
+  PISTE_DAY,
   PISTE_FRAGMENT_DECLARATION,
   PISTE_NORMAL_GLSL,
   PISTE_STRIDE,
@@ -28,5 +29,13 @@ describe('Pisten-Shader', () => {
     expect(glsl.match(/texture2D\(/g)).toBeNull();
     expect(PISTE_COLOR_GLSL).not.toContain('if (');
     expect(PISTE_NORMAL_GLSL).not.toContain('fwidth');
+  });
+
+  it('Tageszeit: Uniform wird deklariert und genutzt; Walzrillen, Spuren und Buckel hängen daran', () => {
+    expect(PISTE_FRAGMENT_DECLARATION).toContain('uniform float uPisteDay;');
+    expect(PISTE_COLOR_GLSL).toContain('uPisteDay');
+    expect(PISTE_NORMAL_GLSL).toContain('pisteTrackGate');
+    expect(PISTE_NORMAL_GLSL).toContain('pisteBump');
+    expect(PISTE_DAY.value).toBe(0);
   });
 });

@@ -92,6 +92,9 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  /* iPad: kein Doppeltipp-Zoom, kein Gummiband-Scrollen der Seite (Kneifen fängt app/touch-gestures.ts ab) */
+  touch-action: manipulation;
+  overscroll-behavior: none;
   background: var(--c-page);
   font-family: system-ui, sans-serif;
 }
@@ -100,6 +103,9 @@ body {
   display: block;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 /* Oberfläche liegt über dem 3D-Bild; nur ihre Kinder fangen Klicks ab. */

@@ -106,7 +106,7 @@ interface ToastEntry {
   left: number;
 }
 
-export function createRiderHud(uiRoot: HTMLElement, deps: { game: Game }): RiderHud {
+export function createRiderHud(uiRoot: HTMLElement, deps: { game: Game; onExit?: () => void }): RiderHud {
   const state = deps.game.state;
   let active = false;
   let sinceRefresh = REFRESH_INTERVAL;
@@ -128,6 +128,18 @@ export function createRiderHud(uiRoot: HTMLElement, deps: { game: Game }): Rider
   const notices = el('div', 'rider-hud-notices');
   const toastBox = el('div', 'rider-hud-toasts');
   left.append(card, notices, toastBox);
+
+  // Rechts oben: Knopf zurück ins Bauen (für Tastaturen ohne Escape, z. B. am iPad).
+  const exit = el('button', 'btn rider-hud-exit', 'Zurück zum Bauen');
+  exit.type = 'button';
+  exit.title = 'Zurück zum Bauen (Escape)';
+  exit.setAttribute('aria-label', 'Fahrmodus beenden, zurück zum Bauen');
+  const onExitClick = (): void => {
+    // Fokus abgeben, sonst löst die Leertaste (Pause) beim nächsten Fahren den Knopf aus.
+    exit.blur();
+    deps.onExit?.();
+  };
+  exit.addEventListener('click', onExitClick);
 
   // Oben mittig: Pause.
   const pause = el('div', 'rider-hud-pause');
@@ -158,7 +170,7 @@ export function createRiderHud(uiRoot: HTMLElement, deps: { game: Game }): Rider
   }
   bottom.append(prompt, speedBox, boost, inspect, keys);
 
-  root.append(left, pause, bottom);
+  root.append(left, exit, pause, bottom);
   uiRoot.append(root);
 
   function renderNotices(list: readonly HudNotice[]): void {
@@ -295,6 +307,7 @@ export function createRiderHud(uiRoot: HTMLElement, deps: { game: Game }): Rider
     dispose() {
       active = false;
       toasts.length = 0;
+      exit.removeEventListener('click', onExitClick);
       uiRoot.classList.remove(DRIVE_MODE_CLASS);
       root.remove();
     },

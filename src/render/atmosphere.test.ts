@@ -14,8 +14,10 @@ import {
   setAtmosphereLand,
   setAtmospherePanorama,
   setAtmosphereProfile,
+  setSkyExtras,
   updateAtmosphere,
   updateSky,
+  updateWeatherAtmosphere,
 } from './atmosphere';
 import { panoramaSpec } from './sky-model';
 import { createBillboardMaterial } from '../terrain/billboard';
@@ -99,6 +101,32 @@ describe('Baustein', () => {
     expect(shader.fragmentShader).not.toContain('vAtmoEdge');
     expect(shader.vertexShader).not.toContain('vAtmoEdge');
     expect(shader.vertexShader).toContain('vAtmoRay = ');
+  });
+
+  it('Oberfläche mit Dunst ohne Landgrenze (Morgennebel, Wetter) und Wolkenschatten vor dem Mischen zum Himmel', () => {
+    const material = new THREE.MeshLambertMaterial();
+    installAtmosphere(material, 'surface');
+    const shader = compile(material);
+    expect(shader.fragmentShader).toContain('* atmoMistTransmittance( cameraPosition.y, vAtmoRay );');
+    const shade = shader.fragmentShader.indexOf('skyCloudShade( cameraPosition + vAtmoRay )');
+    expect(shade).toBeGreaterThan(0);
+    expect(shade).toBeLessThan(shader.fragmentShader.indexOf('if ( vAtmoEdge > 0.0 )'));
+    // Der Himmel (und damit Randfaktor 1) bekommt denselben Dunst ohne Landgrenze.
+    expect(shader.fragmentShader).toContain('return mix( atmoSkyClear( dir, extras ), atmoHaze( dir ), atmoMistSky( cameraPosition.y, dir.y ) );');
+    expect(Object.keys(atmosphereUniforms)).toEqual(expect.arrayContaining(['uAtmoMist', 'uAtmoCloudShadow', 'uSkySunVis']));
+  });
+
+  it('ohne Morgen und bei sonnigem Wetter ist der Dunst ohne Landgrenze aus; Wolkenschatten nur mit Wolken', () => {
+    updateWeatherAtmosphere(0, 140, 0, 2500, 0.3);
+    expect(atmosphereUniforms.uAtmoMist.value.x).toBe(0);
+    expect(atmosphereUniforms.uAtmoMist.value.z).toBe(0);
+    expect(atmosphereUniforms.uAtmoMist.value.y).toBeCloseTo(1 / 140);
+    expect(atmosphereUniforms.uAtmoCloudShadow.value.x).toBeCloseTo(0.3);
+    setSkyExtras(false);
+    updateWeatherAtmosphere(1e-3, 140, 0, 2500, 0.3);
+    expect(atmosphereUniforms.uAtmoCloudShadow.value.x).toBe(0);
+    setSkyExtras(true);
+    updateWeatherAtmosphere(0, 140, 0, 2500, 0);
   });
 
   it('Points (für N4): Baustein greift', () => {

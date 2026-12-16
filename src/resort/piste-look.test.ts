@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { pisteLook, pisteLookForLevel } from './piste-look';
+import { CLOSE_SECONDS, DAY_SECONDS, OPEN_SECONDS } from '../core/day';
+import { pisteDayFraction, pisteLook, pisteLookForLevel, setPisteDay } from './piste-look';
+import { PISTE_DAY } from './piste-shader';
 
 function brightness(color: number): number {
   return ((color >> 16) & 255) + ((color >> 8) & 255) + (color & 255);
@@ -25,5 +27,29 @@ describe('Pistenaussehen nach Zustand', () => {
     expect(pisteLook(69.9)).toBe(pisteLookForLevel('worn'));
     expect(pisteLook(40)).toBe(pisteLookForLevel('worn'));
     expect(pisteLook(39.9)).toBe(pisteLookForLevel('bad'));
+  });
+});
+
+describe('Tageszeit der Piste', () => {
+  it('0 bei Öffnung, 1 bei Betriebsschluss, dazwischen linear; Nacht klemmt an den Enden', () => {
+    expect(pisteDayFraction(OPEN_SECONDS)).toBe(0);
+    expect(pisteDayFraction(CLOSE_SECONDS)).toBe(1);
+    expect(pisteDayFraction((OPEN_SECONDS + CLOSE_SECONDS) / 2)).toBeCloseTo(0.5, 12);
+    expect(pisteDayFraction(3 * 3600)).toBe(0);
+    expect(pisteDayFraction(20 * 3600)).toBe(1);
+  });
+
+  it('gilt an jedem Tag gleich und setzt das gemeinsame Uniform', () => {
+    expect(pisteDayFraction(5 * DAY_SECONDS + 12 * 3600)).toBeCloseTo(pisteDayFraction(12 * 3600), 9);
+    setPisteDay(12 * 3600);
+    expect(PISTE_DAY.value).toBeCloseTo(pisteDayFraction(12 * 3600), 12);
+    setPisteDay(OPEN_SECONDS);
+    expect(PISTE_DAY.value).toBe(0);
+  });
+
+  it('abgenutzte Pisten zeigen deutlich mehr Rinnen, Flecken und Buckel als gute', () => {
+    expect(pisteLookForLevel('worn').groove).toBeGreaterThanOrEqual(0.15);
+    expect(pisteLookForLevel('bad').groove).toBeGreaterThanOrEqual(0.3);
+    expect(pisteLookForLevel('bad').bump).toBeGreaterThanOrEqual(0.5);
   });
 });

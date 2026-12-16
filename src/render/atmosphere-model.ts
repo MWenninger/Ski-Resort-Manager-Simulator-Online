@@ -121,6 +121,11 @@ vec2 atmoEdge( vec2 p ) {
 `;
 
 /**
+ * Dunst ohne Landgrenze (`uAtmoMist`): zwei weitere Schichten wie Talnebel und Dunst, aber auch auf eigenem Land: Talnebel am
+ * Morgen (dicht, flach) und Wetterdunst (Sicht bei Schneefall, hoch). Abweichung von plan-nebel §9 („eigenes Land ohne Talnebel und
+ * Dunst“) nur für diese zwei zeitweisen Schichten; ohne Morgen und bei sonnigem Wetter sind beide 0 und das Bild ist wie vorher.
+ * Auch der Himmel bekommt sie (`atmoSkyWith`), damit ein Punkt mit Randfaktor 1 weiter genau der Himmel dahinter ist.
+ *
  * GLSL im Fragment-Shader: Dunstfarbe, Himmel und Durchlass (dieselben Formeln wie oben). Inzwischen enthält `atmoSky` auch Wolken,
  * Sonnenglanz, Glanz am Horizont und die Fernberge (`sky-model.ts`), die Sonnenscheibe nur auf der Kuppel (`ATMO_SKY`).
  * `atmoSkyWith( dir, extras )`: `extras` (0 bis 1) blendet diese Zusätze ein; Böden nehmen sie erst ab Randfaktor 0,6, bei 1 voll
@@ -136,6 +141,7 @@ uniform highp float uAtmoBase;
 uniform float uAtmoStrength;
 uniform highp vec4 uAtmoFog;
 uniform highp vec4 uAtmoRamp;
+uniform highp vec4 uAtmoMist;
 vec3 atmoHaze( vec3 dir ) {
   float c = max( dot( dir, uAtmoSunDir ), 0.0 );
   return mix( uAtmoHaze, uAtmoSunHaze, uAtmoRamp.z * pow( c, uAtmoRamp.w ) );
@@ -160,8 +166,23 @@ float atmoTransmittance( float camY, highp vec3 ray ) {
     + atmoLayer( uAtmoFog.z, 1.0 / uAtmoFog.w, h, ray.y, len );
   return exp( - uAtmoStrength * tau );
 }
+float atmoMistTransmittance( float camY, highp vec3 ray ) {
+  if ( uAtmoMist.x + uAtmoMist.z <= 0.0 ) return 1.0;
+  float len = length( ray );
+  float h = camY - uAtmoBase;
+  float tau = atmoLayer( uAtmoMist.x, 1.0 / uAtmoMist.y, h, ray.y, len )
+    + atmoLayer( uAtmoMist.z, 1.0 / uAtmoMist.w, h, ray.y, len );
+  return exp( - uAtmoStrength * tau );
+}
+float atmoMistSky( float camY, float dirY ) {
+  if ( uAtmoMist.x + uAtmoMist.z <= 0.0 ) return 0.0;
+  float h = camY - uAtmoBase;
+  float column = uAtmoMist.x / uAtmoMist.y * exp( - h * uAtmoMist.y )
+    + uAtmoMist.z / uAtmoMist.w * exp( - h * uAtmoMist.w );
+  return 1.0 - exp( - uAtmoStrength * column / max( dirY, 1.0e-4 ) );
+}
 ${SKY_FRAGMENT_GLSL}
-vec3 atmoSkyWith( vec3 dir, float extras ) {
+vec3 atmoSkyClear( vec3 dir, float extras ) {
   float up = 1.0 - max( dir.y, 0.0 );
   vec3 grad = mix( uAtmoSkyLow, uAtmoZenith, 1.0 - up * up * up );
   if ( extras <= 0.0 ) return mix( grad, atmoHaze( dir ), atmoSkyHaze( cameraPosition.y, dir.y ) );
@@ -172,6 +193,9 @@ vec3 atmoSkyWith( vec3 dir, float extras ) {
   grad = skyClouds( dir, grad + extras * skySunGlow( dir ), cloud );
   vec3 sky = mix( grad, atmoHaze( dir ), atmoSkyHaze( cameraPosition.y, dir.y ) );
   return mix( sky, skyPanorama( dir, sky ), extras ) + extras * skyHorizonGlow( dir );
+}
+vec3 atmoSkyWith( vec3 dir, float extras ) {
+  return mix( atmoSkyClear( dir, extras ), atmoHaze( dir ), atmoMistSky( cameraPosition.y, dir.y ) );
 }
 vec3 atmoSky( vec3 dir ) {
   return atmoSkyWith( dir, 1.0 );

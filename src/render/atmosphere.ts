@@ -52,6 +52,15 @@ export const atmosphereUniforms = {
   uPanoPhase: { value: PANORAMA_LAYERS.map(() => new THREE.Vector4()) },
   /** W6b: (Fuß, Einblendhöhe, Schneegrenze in m, aktiv 0/1); ohne Kulisse (Tests, Menü) keine Fernberge. */
   uPanoMisc: { value: new THREE.Vector4(0, 1, 0, 0) },
+  /**
+   * G4/G5: Dunst ohne Landgrenze (σ Morgennebel, 1/H Morgennebel, σ Wetterdunst, 1/H Wetterdunst), siehe `atmosphere-model.ts`;
+   * Dichte 0 = aus (Standard, Bild wie vorher). Gesetzt in `updateWeatherAtmosphere`.
+   */
+  uAtmoMist: { value: new THREE.Vector4(0, 1 / 140, 0, 1 / 2500) },
+  /** G4: Wolkenschatten am Boden (Stärke 0 = aus, Bedeckung 0 bis 1), siehe `skyCloudShade` in `sky-model.ts`. */
+  uAtmoCloudShadow: { value: new THREE.Vector2(0, 0.45) },
+  /** G5: Sichtbarkeit der Sonne am Himmel (Scheibe, Glanz, Horizontglanz): 1 = sonnig, bedeckt weniger. */
+  uSkySunVis: { value: 1 },
 };
 
 /** Schreibt Parameter in die Uniforms (Dichten als Kehrwert der Höhe, wie im GLSL). */
@@ -130,10 +139,23 @@ export function updateAtmosphere(light: AtmosphereLight, baseY: number): void {
   if (light.sunColor) setColor(atmosphereUniforms.uSkySun.value, light.sunColor);
 }
 
-/** W6b: Detail des Himmels (1 = „mittel“/„hoch“, 0 = „niedrig“, siehe `skyDetailFor`) und Windversatz der Wolken (m, `cloudOffset`). */
-export function updateSky(detail: number, cloudX: number, cloudZ: number): void {
+/**
+ * W6b: Detail des Himmels (1 = „mittel“/„hoch“, 0 = „niedrig“, siehe `skyDetailFor`) und Windversatz der Wolken (m, `cloudOffset`);
+ * G5: Wolkendecke des Wetters (Standard `CLOUD_COVER`).
+ */
+export function updateSky(detail: number, cloudX: number, cloudZ: number, cover: number = CLOUD_COVER): void {
   const cloud = atmosphereUniforms.uSkyCloud.value;
-  cloud.set(cloudX, cloudZ, skyExtrasOn ? detail : 0, skyExtrasOn ? CLOUD_COVER : 0);
+  cloud.set(cloudX, cloudZ, skyExtrasOn ? detail : 0, skyExtrasOn ? cover : 0);
+}
+
+/**
+ * G4/G5: Dunst ohne Landgrenze und Wolkenschatten. `morningDensity`/`mistDensity` in 1/m am Talboden, Höhen in m, `cloudShadow`
+ * Stärke 0 bis 1, `shadowCover` Anteil des Bodens unter Wolken (0 bis 1). Ohne Wolken (`setSkyExtras(false)`) keine Wolkenschatten.
+ */
+export function updateWeatherAtmosphere(morningDensity: number, morningHeight: number, mistDensity: number, mistHeight: number, cloudShadow: number, shadowCover = 0.45, sunVisibility = 1): void {
+  atmosphereUniforms.uSkySunVis.value = Math.min(1, Math.max(0, sunVisibility));
+  atmosphereUniforms.uAtmoMist.value.set(Math.max(0, morningDensity), 1 / Math.max(1, morningHeight), Math.max(0, mistDensity), 1 / Math.max(1, mistHeight));
+  atmosphereUniforms.uAtmoCloudShadow.value.set(skyExtrasOn ? Math.max(0, cloudShadow) : 0, Math.min(1, Math.max(0, shadowCover)));
 }
 
 let skyExtrasOn = true;
@@ -172,8 +194,8 @@ const VERTEX_EDGE = 'vec2 atmoEdgeLand = atmoEdge( cameraPosition.xz + vAtmoRay.
 // gleich aus und auch Dunst und Himmel gehen durch das Tone-Mapping. Gemischt wird wie bisher in sRGB-Kodierung (Hin- und
 // Rückweg über die Übertragungsfunktionen von three), damit Dunst und Himmel ihre abgestimmten Werte behalten.
 const FRAGMENT_SURFACE = `vec3 atmoDir = normalize( vAtmoRay );
-float atmoT = mix( 1.0, atmoTransmittance( cameraPosition.y, vAtmoRay ), vAtmoLand );
-vec3 atmoColor = sRGBTransferOETF( vec4( max( gl_FragColor.rgb, vec3( 0.0 ) ), 1.0 ) ).rgb;
+float atmoT = mix( 1.0, atmoTransmittance( cameraPosition.y, vAtmoRay ), vAtmoLand ) * atmoMistTransmittance( cameraPosition.y, vAtmoRay );
+vec3 atmoColor = sRGBTransferOETF( vec4( max( gl_FragColor.rgb, vec3( 0.0 ) ) * skyCloudShade( cameraPosition + vAtmoRay ), 1.0 ) ).rgb;
 atmoColor = mix( atmoHaze( atmoDir ), atmoColor, atmoT );
 if ( vAtmoEdge > 0.0 ) atmoColor = mix( atmoColor, atmoSkyWith( atmoDir, smoothstep( ${SKY_EXTRAS_EDGE_START.toFixed(2)}, 1.0, vAtmoEdge ) ), vAtmoEdge );
 gl_FragColor.rgb = sRGBTransferEOTF( vec4( atmoColor, 1.0 ) ).rgb;`;

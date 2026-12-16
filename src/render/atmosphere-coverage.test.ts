@@ -10,6 +10,7 @@ const EXCEPTIONS: Readonly<Record<string, { reason: string; materials: number }>
   'camera/ghost.ts': { reason: 'graue Bau-Vorschau von Hütte und Garage am Mauszeiger', materials: 1 },
   'render/connection-render.ts': { reason: 'Verbindungsstellen (gestrichelt grün/rot), auch Garagen-Reichweite', materials: 1 },
   'resort/village-render.ts': { reason: 'Markierung der Dorfzone (Bedienoberfläche beim Hotelbau)', materials: 2 },
+  'render/post-effects.ts': { reason: 'Vollbild-Durchgänge der Nachbearbeitung (G4/G7: Verdeckung, Glanz, Mischen), keine Szene', materials: 1 },
 };
 
 const MATERIAL = /new (?:THREE\.)?\w*Material\(/g;

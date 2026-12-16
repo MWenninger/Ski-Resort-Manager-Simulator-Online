@@ -58,6 +58,8 @@ import {
   wheelPixelsOf,
   zoomChase,
   type ChaseTarget,
+  FP_NECK_FORWARD as NECK_FORWARD_MAX,
+  firstPersonNeckForward,
 } from './chase-camera';
 
 const flat = (): number => 100;
@@ -445,19 +447,26 @@ describe('Verfolgerkamera: Ich-Sicht (Taste C)', () => {
     expect(chase.yawOffset).toBe(0);
   });
 
-  it('eigener Maus-Versatz: Ziehen in der Verfolgersicht ändert die Ich-Sicht nicht, C beginnt mit Blick nach vorn', () => {
+  it('eigener Maus-Versatz: jede Ansicht behält ihre Einstellung über das Umschalten mit C', () => {
     const chase = createChase(0);
     dragChase(chase, 200, 150);
-    expect(chase.pitchOffset).toBeGreaterThan(0.5);
+    zoomChase(chase, 300, 0);
+    const follow = { yaw: chase.yawOffset, pitch: chase.pitchOffset, distance: chase.distance };
+    expect(follow.pitch).toBeGreaterThan(0.5);
     toggleFirstPerson(chase);
     expect(chase.fpYaw).toBe(0);
     expect(chase.fpPitch).toBe(0);
     dragChase(chase, 100, 50);
+    const eye = { yaw: chase.fpYaw, pitch: chase.fpPitch };
+    for (let i = 0; i < 120; i++) advanceChase(chase, rider(), 1 / 60);
     toggleFirstPerson(chase);
+    for (let i = 0; i < 120; i++) advanceChase(chase, rider(), 1 / 60);
+    expect(chase.yawOffset).toBeCloseTo(follow.yaw, 9);
+    expect(chase.pitchOffset).toBeCloseTo(follow.pitch, 9);
+    expect(chase.distance).toBeCloseTo(follow.distance, 9);
     toggleFirstPerson(chase);
-    expect(chase.fpYaw).toBe(0);
-    const pose = chasePose(chase, rider({ y: 0 }), flat);
-    expect(Math.abs(pose.target.z - pose.position.z)).toBeLessThan(1e-6);
+    expect(chase.fpYaw).toBeCloseTo(eye.yaw, 9);
+    expect(chase.fpPitch).toBeCloseTo(eye.pitch, 9);
   });
 });
 
@@ -666,3 +675,18 @@ describe('Sichtfeld der Ich-Sicht: Tempo', () => {
     expect(horizontalFov(verticalFov(130, 16 / 9), 16 / 9)).toBeCloseTo(130, 9);
   });
 });
+
+describe('Ich-Sicht: Nackenbeugung beim Blick nach unten (Fehler 2.5.41)', () => {
+  it('geradeaus kein Versatz, beim Blick steil nach unten wandert das Auge voll vor die Brust, dazwischen stetig', () => {
+    expect(firstPersonNeckForward(-0.26)).toBe(0);
+    expect(firstPersonNeckForward(0.5)).toBe(0);
+    expect(firstPersonNeckForward(-1.0)).toBeCloseTo(NECK_FORWARD_MAX, 12);
+    expect(firstPersonNeckForward(-1.3)).toBeCloseTo(NECK_FORWARD_MAX, 12);
+    const mid = firstPersonNeckForward(-0.7);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(NECK_FORWARD_MAX);
+    // Weit genug vor die Brust (Rumpf vorn ~0,15 m vor der Halsachse, Auge im Kopf ~0,1 m davor).
+    expect(NECK_FORWARD_MAX).toBeGreaterThanOrEqual(0.2);
+  });
+});
+

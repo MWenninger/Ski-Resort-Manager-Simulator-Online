@@ -16,6 +16,8 @@ import {
   CARVE_FULL_SPEED,
   CARVE_MIN_SPEED,
   EDGE_MARGIN,
+  CARVE_CAP_OVERTURN,
+  CARVE_CAP_SPEED,
   CARVE_GRIP,
   EDGE_RESPONSE,
   FALL_MAX_TIME,
@@ -158,9 +160,15 @@ export function standUp(state: RiderState): void {
   state.fallTime = 0;
 }
 
+/** Über `CARVE_CAP_SPEED` wächst der Kantenhalt mit dem Tempoquadrat: der engste Bogen (v² / Halt) bleibt so groß wie dort. */
+function capFactor(speed: number): number {
+  return speed > CARVE_CAP_SPEED ? (speed / CARVE_CAP_SPEED) ** 2 : 1;
+}
+
 /** Kantenhalt (m/s²) am Boden: wie viel Querbeschleunigung die Kante ohne Rutschen hält. */
-export function carveGrip(state: Pick<RiderState, 'tuck' | 'rock' | 'pisteId'>): number {
+export function carveGrip(state: Pick<RiderState, 'tuck' | 'rock' | 'pisteId' | 'vx' | 'vy' | 'vz'>): number {
   return (
+    capFactor(Math.hypot(state.vx, state.vy, state.vz)) *
     CARVE_GRIP *
     (state.tuck ? TUCK_GRIP_FACTOR : 1) *
     (state.rock ? ROCK_GRIP_FACTOR : 1) *
@@ -168,9 +176,14 @@ export function carveGrip(state: Pick<RiderState, 'tuck' | 'rock' | 'pisteId'>):
   );
 }
 
-/** Drehrate der Ski (rad/s) bei Tempo `speed`. */
-export function turnRate(speed: number, tuck: boolean): number {
-  return (TURN_RATE_SLOW * TURN_SPEED_REF) / (TURN_SPEED_REF + speed) * (tuck ? TUCK_TURN_FACTOR : 1);
+/**
+ * Drehrate der Ski (rad/s) bei Tempo `speed`. Über `CARVE_CAP_SPEED` mindestens so viel, dass volles Lenken etwas mehr verlangt als
+ * der (dort mitwachsende) Kantenhalt `grip`: der Bogen wird dann nicht weiter (ohne `grip`: nur die Grund-Drehrate, z. B. in der Luft).
+ */
+export function turnRate(speed: number, tuck: boolean, grip?: number): number {
+  const base = (TURN_RATE_SLOW * TURN_SPEED_REF) / (TURN_SPEED_REF + speed) * (tuck ? TUCK_TURN_FACTOR : 1);
+  if (grip === undefined || speed <= CARVE_CAP_SPEED) return base;
+  return Math.max(base, (CARVE_CAP_OVERTURN * grip) / speed);
 }
 
 /**
@@ -274,7 +287,7 @@ function groundStep(state: RiderState, steer: number, input: RiderInput, env: Ri
   const speed0 = riderSpeed(state);
 
   // Lenken: Drehrate fällt mit dem Tempo; im Stand dreht man auf der Stelle.
-  const omega = steer * turnRate(speed0, state.tuck);
+  const omega = steer * turnRate(speed0, state.tuck, carveGrip(state));
   state.heading += omega * h;
 
   const s = skiDirection(state.heading, n);

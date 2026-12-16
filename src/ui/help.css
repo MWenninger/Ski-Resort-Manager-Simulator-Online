@@ -77,6 +77,38 @@
   margin: 0 0 8px;
 }
 
+.intro-buttons {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.intro-buttons > [hidden] {
+  display: none;
+}
+
+/* Knopf, den der aktuelle Schritt der Einführung meint: pulsierender Rahmen in der Akzentfarbe */
+.intro-highlight {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+  animation: intro-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes intro-pulse {
+  50% {
+    outline-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-highlight {
+    animation: none;
+  }
+}
+
+.session-ui.drive-mode > .intro-card {
+  display: none;
+}
+
 /* Hinweis zum gewählten Werkzeug über der Werkzeugleiste */
 .tool-hint {
   position: absolute;

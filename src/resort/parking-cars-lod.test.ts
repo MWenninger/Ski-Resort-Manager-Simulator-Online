@@ -85,20 +85,51 @@ describe('Parkplatz-Autos: Stufen (W1L-c)', () => {
     visual.dispose();
   });
 
-  it('jede Zelle hat eine feste Begrenzungskugel (Culling je Zelle) ', () => {
+  it('jede Zelle hat für das volle Modell eine feste Begrenzungskugel (Culling je Zelle), die Quader sind ein einziges Sammelmesh', () => {
     const { parent, visual } = setup(300);
     let cells = 0;
+    let far = 0;
     parent.traverse((o) => {
       const mesh = o as THREE.InstancedMesh;
-      if (mesh.isInstancedMesh && (mesh.name === 'parking-cars' || mesh.name === 'parking-cars-far')) {
+      if (!mesh.isInstancedMesh) return;
+      if (mesh.name === 'parking-cars') {
         cells++;
         expect(mesh.frustumCulled).toBe(true);
         expect(mesh.boundingSphere).not.toBeNull();
         expect(mesh.boundingSphere?.radius).toBeLessThan(60);
       }
+      if (mesh.name === 'parking-cars-far') {
+        far++;
+        expect(mesh.boundingSphere).not.toBeNull();
+      }
     });
-    expect(cells).toBe(6);
+    expect(cells).toBe(3);
+    expect(far).toBe(1);
     visual.dispose();
     expect(parent.getObjectByName('parking-cars')).toBeUndefined();
+    expect(parent.getObjectByName('parking-cars-far')).toBeUndefined();
+  });
+
+  it('Sammelmesh der Quader: Matrizen und Farben stammen aus den fernen Zellen, auch nach Stufenwechsel und Belegungsänderung', () => {
+    const { parent, visual } = setup(300);
+    const far = parent.getObjectByName('parking-cars-far') as THREE.InstancedMesh;
+    expect(far.count).toBe(300);
+    const first = new THREE.Matrix4().fromArray(far.instanceMatrix.array as Float32Array, 0);
+    const near: THREE.InstancedMesh[] = [];
+    parent.traverse((o) => {
+      if (o.name === 'parking-cars') near.push(o as THREE.InstancedMesh);
+    });
+    const expected = new THREE.Matrix4();
+    near[0]!.getMatrixAt(0, expected);
+    expect(first.equals(expected)).toBe(true);
+    // Erste Zelle nah: das Sammelmesh enthält danach nur noch die übrigen Zellen, die erste Instanz gehört zur zweiten Zelle.
+    visual.setViewpoint(0, 20, 400);
+    const nearCells = near.filter((m) => m.visible).length;
+    expect(nearCells).toBeGreaterThan(0);
+    expect(far.count + near.filter((m) => m.visible).reduce((sum, m) => sum + m.count, 0)).toBe(300);
+    // Weniger Gäste: das Sammelmesh bekommt nur die belegten Plätze der fernen Zellen.
+    visual.update({ ...createParking({ x: 0, z: 400 }), capacity: 300 }, 3 * GUESTS_PER_CAR);
+    expect(far.count + near.filter((m) => m.visible).reduce((sum, m) => sum + m.count, 0)).toBe(3);
+    visual.dispose();
   });
 });

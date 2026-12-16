@@ -1,6 +1,9 @@
 // Bildweg der Sitzung: Tone-Mapping (Neutral, am Renderer gesetzt in main.ts) und Kantenglättung je
 // Qualitätsstufe. Niedrig zeichnet direkt (`renderer.render`, Tone-Mapping im Material-Shader), mittel und hoch über einen
-// EffectComposer: Szene → OutputPass (Tone-Mapping, sRGB) → FXAA bzw. SMAA. Welche Durchgänge: `render-pipeline-plan.ts`.
+// EffectComposer: Szene → [Nachbearbeitung, nur „hoch“] → [Linse] → OutputPass (Tone-Mapping, sRGB) → FXAA bzw. SMAA. Welche
+// Durchgänge: `render-pipeline-plan.ts`. Nachbearbeitung (`render/post-effects.ts`): Umgebungsverdeckung (Tiefentextur der
+// Szene), Glanz und Bewegungsunschärfe im linearen HDR-Puffer, vor der Linse (die Linse verschiebt Punkte nur auf Strahlen aus der
+// Mitte, die Unschärfe zur Mitte hin bleibt also radial).
 // Nur im Browser angelegt (braucht WebGL); Node-Tests bauen ihn nie (Wächter in `render-pipeline-plan.test.ts`).
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -11,10 +14,13 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { LENS_FRAGMENT_SHADER, LENS_VERTEX_SHADER, lensPixelRatios, lensUniforms, scaleLensRatios } from '../render/lens-model';
-import { createGovernor, governorScale, restartGovernor, stepGovernor } from '../render/resolution-governor';
+import { motionBlurAmount } from '../render/post-effects-model';
+import { PostEffectsPass } from '../render/post-effects';
+import { chaseCanvasRatio, createGovernor, governorScale, restartGovernor, stepGovernor } from '../render/resolution-governor';
+import { currentWeather } from '../render/weather';
 import { effectiveGraphics } from './graphics-profile';
-import { renderPlanFor, type AntiAliasMode, type RenderPlan } from './render-pipeline-plan';
-import { getSettings, onSettingsChange, qualityProfile, type Quality } from './settings';
+import { renderPlanFor, samePasses, type AntiAliasMode, type RenderPlan } from './render-pipeline-plan';
+import { getSettings, onSettingsChange, qualityProfile, type Quality, type Settings } from './settings';
 import type { DriveLens } from './view';
 
 export interface RenderPipeline {
@@ -73,6 +79,8 @@ interface ComposerChain {
   stats: SceneStatsPass;
   /** Weitwinkel-Linse der Ich-Sicht (Panini); nur aktiv, solange eine Linse gesetzt ist. */
   lens: ShaderPass;
+  /** Nachbearbeitung, nur wenn der Plan sie vorsieht; je Bild nur aktiv, wenn sie etwas tut. */
+  post: PostEffectsPass | null;
   passes: { dispose(): void }[];
   pixelRatio: number;
   width: number;
@@ -89,8 +97,14 @@ export function createRenderPipeline(
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
   lens: () => DriveLens | null = () => null,
+  driving: () => boolean = () => false,
+  speed: () => number = () => 0,
 ): RenderPipeline {
-  let plan = renderPlanFor(getSettings().quality, effectiveGraphics(getSettings()).antiAlias);
+  const planFor = (settings: Readonly<Settings>, quality = settings.quality, antiAlias?: AntiAliasMode): RenderPlan => {
+    const graphics = effectiveGraphics({ ...settings, quality });
+    return renderPlanFor(quality, antiAlias ?? graphics.antiAlias, graphics);
+  };
+  let plan = planFor(getSettings());
   let chain: ComposerChain | null = null;
   let frame = 0;
   const size = new THREE.Vector2();
@@ -106,7 +120,17 @@ export function createRenderPipeline(
     renderer.getSize(size);
     // Zwischenpuffer HalfFloat (Standard des EffectComposers): Die Szene liegt dort linear und vor dem Tone-Mapping; 8 Bit
     // würden im Himmelsverlauf Stufen zeigen und helle Werte (Schnee in der Sonne über 1) vor dem Tone-Mapping abschneiden.
-    const composer = new EffectComposer(renderer);
+    // Mit Umgebungsverdeckung bekommt der Puffer eine Tiefentextur (die Szene schreibt ihre Tiefe hinein; kein zweiter Szenen-Durchgang).
+    const pixelRatio = renderer.getPixelRatio();
+    const composer = plan.post.ambientOcclusion
+      ? new EffectComposer(
+          renderer,
+          new THREE.WebGLRenderTarget(Math.max(1, size.x * pixelRatio), Math.max(1, size.y * pixelRatio), {
+            type: THREE.HalfFloatType,
+            depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
+          }),
+        )
+      : new EffectComposer(renderer);
     const renderPass = new RenderPass(scene, camera);
     const stats = new SceneStatsPass();
     const lensPass = new ShaderPass({
@@ -122,17 +146,21 @@ export function createRenderPipeline(
     lensPass.enabled = false;
     const output = new OutputPass();
     const smoothing = plan.antiAlias === 'none' ? null : plan.antiAlias === 'smaa' ? new SMAAPass() : new FXAAPass();
+    const postPass = plan.passes.includes('combine') ? new PostEffectsPass(camera) : null;
+    if (postPass) postPass.enabled = false;
     composer.addPass(renderPass);
     composer.addPass(stats);
+    if (postPass) composer.addPass(postPass);
     composer.addPass(lensPass);
     composer.addPass(output);
     if (smoothing) composer.addPass(smoothing);
-    const pixelRatio = renderer.getPixelRatio();
     composer.setPixelRatio(pixelRatio);
     composer.setSize(size.x, size.y);
     const passes: { dispose(): void }[] = [renderPass, stats, lensPass, output];
+    if (postPass) passes.push(postPass);
     if (smoothing) passes.push(smoothing);
-    return { composer, stats, lens: lensPass, passes, pixelRatio, width: size.x, height: size.y };
+    if (plan.post.ambientOcclusion) passes.push({ dispose: () => composer.renderTarget1.depthTexture?.dispose() }, { dispose: () => composer.renderTarget2.depthTexture?.dispose() });
+    return { composer, stats, lens: lensPass, post: postPass, passes, pixelRatio, width: size.x, height: size.y };
   };
 
   /** Pixelverhältnis des Grafikprofils (dieselbe Regel wie `applyPixelRatio` in `main.ts`). */
@@ -141,6 +169,13 @@ export function createRenderPipeline(
   let canvasRaised = false;
   /** Auflösungsregler der Ich-Sicht (hält mindestens rund 45 Bilder/s). */
   const governor = createGovernor();
+  /**
+   * Auflösungsregler der Verfolgersicht im Fahrmodus („Third Person knapp 30 Bilder“): eigener Regler, beginnt
+   * voll und senkt das Pixelverhältnis des Grafikprofils nur bei Bedarf, nie unter 1 (`chaseCanvasRatio`).
+   */
+  const chaseGovernor = createGovernor();
+  chaseGovernor.level = 0;
+  let chaseScaled = false;
   const setCanvasRatio = (ratio: number): void => {
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
   };
@@ -169,14 +204,25 @@ export function createRenderPipeline(
     current.composer.setSize(size.x, size.y);
   };
 
-  const setQuality = (quality: Quality, antiAlias?: AntiAliasMode): void => {
-    const next = renderPlanFor(quality, antiAlias);
-    if (next.antiAlias === plan.antiAlias) return;
+  /** Neuer Plan; der Composer wird nur bei anderen Durchgängen neu gebaut (die Schalter je Bild liest `render` aus `plan.post`). */
+  const applyPlan = (next: RenderPlan): void => {
+    const rebuild = !samePasses(next, plan);
     plan = next;
-    disposeChain();
+    if (rebuild) disposeChain();
   };
+  const setQuality = (quality: Quality, antiAlias?: AntiAliasMode): void => applyPlan(planFor(getSettings(), quality, antiAlias));
 
-  const offSettings = onSettingsChange((settings) => setQuality(settings.quality, effectiveGraphics(settings).antiAlias));
+  const offSettings = onSettingsChange((settings) => applyPlan(planFor(settings)));
+
+  /** Nachbearbeitung je Bild: was tut in diesem Bild etwas? Mit Linse auf „niedrig“ ist sie nicht im Plan (dann gibt es keinen Durchgang). */
+  const applyPost = (current: ComposerChain): void => {
+    const post = current.post;
+    if (!post) return;
+    post.ambientOcclusion = plan.post.ambientOcclusion;
+    post.bloom = plan.post.bloom ? currentWeather().bloom : 0;
+    post.motion = plan.post.motionBlur && driving() ? motionBlurAmount(speed()) : 0;
+    post.enabled = post.active();
+  };
 
   return {
     get plan() {
@@ -200,15 +246,23 @@ export function createRenderPipeline(
         setCanvasRatio(ratios.canvas);
         canvasRaised = true;
         sceneRatio = ratios.scene;
-      } else if (canvasRaised) {
+      } else if (driving()) {
+        if (!chaseScaled || canvasRaised) restartGovernor(chaseGovernor);
+        else if (intervalMs !== undefined) stepGovernor(chaseGovernor, intervalMs);
+        setCanvasRatio(chaseCanvasRatio(profileRatio(), governorScale(chaseGovernor)));
+        chaseScaled = true;
+        canvasRaised = false;
+      } else if (canvasRaised || chaseScaled) {
         setCanvasRatio(profileRatio());
         canvasRaised = false;
+        chaseScaled = false;
       }
       if (!plan.composer && !lensValue) {
         renderer.render(scene, camera);
         return;
       }
       chain ??= buildChain();
+      applyPost(chain);
       syncSize(chain, applyLens(chain, lensValue, sceneRatio));
       chain.composer.render(0);
       // Zähler auf den Stand nach dem Szenen-Durchgang zurück (`autoReset` des Renderers bleibt an; sonst stünden hier die
@@ -226,7 +280,7 @@ export function createRenderPipeline(
     setQuality,
     dispose() {
       offSettings();
-      if (canvasRaised) setCanvasRatio(profileRatio());
+      if (canvasRaised || chaseScaled) setCanvasRatio(profileRatio());
       disposeChain();
     },
   };

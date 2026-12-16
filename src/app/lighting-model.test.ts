@@ -1,6 +1,7 @@
 // Lichtwerte und Schattenkaskaden: rein, über ein kleines Modell des Lambert-Shaders mit Neutral-Tone-Mapping.
 import { describe, expect, it } from 'vitest';
 import { HEX_ALPINE, HEX_VALLEY } from '../terrain/colors';
+import { WEATHER_LOOKS } from '../render/weather-model';
 import {
   daylightAt,
   hexToLinear,
@@ -16,6 +17,7 @@ import {
   snapToLightTexels,
   snowColor,
   sunLowness,
+  weatherDaylight,
   type Daylight,
   type Vec3Tuple,
   lightAxes,
@@ -150,3 +152,25 @@ describe('nahe Schattenkaskade', () => {
     }
   });
 });
+
+describe('Licht unter dem Wetter', () => {
+  it('sonnig lässt das Tageslicht unverändert', () => {
+    for (const f of [0, 0.5, 1]) expect(weatherDaylight(daylightAt(f), WEATHER_LOOKS.sunny)).toEqual(daylightAt(f));
+  });
+
+  it('bewölkt und Schneefall: Schnee bleibt hell (nicht grau), Sonne und Schatten liegen näher beieinander', () => {
+    const exposure = TONE_MAPPING_EXPOSURE;
+    for (const kind of ['cloudy', 'snow'] as const) {
+      for (const f of [0, 0.5]) {
+        const light = weatherDaylight(daylightAt(f), WEATHER_LOOKS[kind]);
+        const lit = luminance(snowColor(HEX_VALLEY, light, 0.6, true, exposure));
+        const shade = luminance(snowColor(HEX_VALLEY, light, 0.6, false, exposure));
+        const sunnyLit = luminance(snowColor(HEX_VALLEY, daylightAt(f), 0.6, true, exposure));
+        expect(lit).toBeGreaterThan(0.45);
+        expect(lit).toBeLessThanOrEqual(sunnyLit);
+        expect(lit / shade).toBeLessThan(1.5);
+      }
+    }
+  });
+});
+
